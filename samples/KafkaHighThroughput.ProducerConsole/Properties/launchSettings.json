@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "KafkaHighThroughput.ProducerConsole": {
+      "commandName": "Project",
+      "commandLineArgs": "--enqueue"
+    }
+  }
+}

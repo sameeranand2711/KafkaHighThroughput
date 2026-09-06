@@ -1,0 +1,329 @@
+#nullable enable
+abstract KafkaHighThroughput.Hosting.Abstractions.KafkaProducerClientBase<TKey, TValue>.ProducerName.get -> string!
+const KafkaHighThroughput.Diagnostics.KafkaDiagnostics.ActivitySourceName = "KafkaHighThroughput" -> string!
+const KafkaHighThroughput.Diagnostics.KafkaDiagnostics.ConsumerMeterName = "KafkaHighThroughput.Consumer" -> string!
+const KafkaHighThroughput.Diagnostics.KafkaDiagnostics.ProducerMeterName = "KafkaHighThroughput.Producer" -> string!
+const KafkaHighThroughput.Extensions.ProducerServiceCollectionExtensions.DefaultProducerName = "default" -> string!
+const KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkersOptions.SectionName = "KafkaConsumerWorkers" -> string!
+const KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientsOptions.SectionName = "KafkaProducerClients" -> string!
+KafkaHighThroughput.Consumer.Abstractions.BatchProcessingMode
+KafkaHighThroughput.Consumer.Abstractions.BatchProcessingMode.OrderedByPartition = 1 -> KafkaHighThroughput.Consumer.Abstractions.BatchProcessingMode
+KafkaHighThroughput.Consumer.Abstractions.BatchProcessingMode.Parallel = 0 -> KafkaHighThroughput.Consumer.Abstractions.BatchProcessingMode
+KafkaHighThroughput.Consumer.Abstractions.IBatchAccumulator<TKey, TValue>
+KafkaHighThroughput.Consumer.Abstractions.IBatchAccumulator<TKey, TValue>.Add(Confluent.Kafka.ConsumeResult<TKey, TValue>! message) -> void
+KafkaHighThroughput.Consumer.Abstractions.IBatchAccumulator<TKey, TValue>.Count.get -> int
+KafkaHighThroughput.Consumer.Abstractions.IBatchAccumulator<TKey, TValue>.Drain() -> System.Collections.Generic.IReadOnlyList<Confluent.Kafka.ConsumeResult<TKey, TValue>!>!
+KafkaHighThroughput.Consumer.Abstractions.IBatchAccumulator<TKey, TValue>.ShouldFlush() -> bool
+KafkaHighThroughput.Consumer.Abstractions.IBatchAccumulator<TKey, TValue>.TimeUntilNextFlushCheck.get -> System.TimeSpan
+KafkaHighThroughput.Consumer.Abstractions.IBatchProcessor<TKey, TValue>
+KafkaHighThroughput.Consumer.Abstractions.IBatchProcessor<TKey, TValue>.ProcessAsync(System.Collections.Generic.IReadOnlyList<Confluent.Kafka.ConsumeResult<TKey, TValue>!>! batch, System.Func<Confluent.Kafka.ConsumeResult<TKey, TValue>!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! handler, System.Action<Confluent.Kafka.ConsumeResult<TKey, TValue>!>! onAcknowledged, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics.RecordBatchSize(int size) -> void
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics.RecordCommitFailure() -> void
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics.RecordCommitLatency(System.TimeSpan elapsed) -> void
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics.RecordCommitSuccess() -> void
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics.RecordConsumed(int count = 1) -> void
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics.RecordDeadLetter(string! topic) -> void
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics.RecordLag(string! topic, int partition, long lag) -> void
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics.RecordPartitionPaused(string! topic, int partition) -> void
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics.RecordPartitionResumed(string! topic, int partition) -> void
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics.RecordPoll() -> void
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics.RecordProcessed(int count = 1) -> void
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics.RecordProcessingFailed(int count = 1) -> void
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics.RecordProcessingLatency(System.TimeSpan elapsed) -> void
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics.RecordQueueDepth(int depth) -> void
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics.RecordRebalance(string! kind) -> void
+KafkaHighThroughput.Consumer.Abstractions.IConsumerMetrics.RecordRetry(string! topic) -> void
+KafkaHighThroughput.Consumer.Abstractions.IDeadLetterHandler<TKey, TValue>
+KafkaHighThroughput.Consumer.Abstractions.IDeadLetterHandler<TKey, TValue>.HandleAsync(Confluent.Kafka.ConsumeResult<TKey, TValue>! message, System.Exception! exception, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+KafkaHighThroughput.Consumer.Abstractions.IKafkaBatchConsumer<TKey, TValue>
+KafkaHighThroughput.Consumer.Abstractions.IKafkaBatchConsumer<TKey, TValue>.RunAsync(System.Func<Confluent.Kafka.ConsumeResult<TKey, TValue>!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! messageHandler, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+KafkaHighThroughput.Consumer.Abstractions.IOffsetCommitter
+KafkaHighThroughput.Consumer.Abstractions.IOffsetCommitter.CommitAsync(System.Collections.Generic.IReadOnlyDictionary<Confluent.Kafka.TopicPartition!, Confluent.Kafka.Offset>! offsets, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+KafkaHighThroughput.Consumer.Abstractions.IRetryPolicy<TKey, TValue>
+KafkaHighThroughput.Consumer.Abstractions.IRetryPolicy<TKey, TValue>.ExecuteAsync(Confluent.Kafka.ConsumeResult<TKey, TValue>! message, System.Func<Confluent.Kafka.ConsumeResult<TKey, TValue>!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! handler, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+KafkaHighThroughput.Consumer.Abstractions.NullDeadLetterHandler<TKey, TValue>
+KafkaHighThroughput.Consumer.Abstractions.NullDeadLetterHandler<TKey, TValue>.HandleAsync(Confluent.Kafka.ConsumeResult<TKey, TValue>! message, System.Exception! exception, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+KafkaHighThroughput.Consumer.Abstractions.PoisonMessageBehavior
+KafkaHighThroughput.Consumer.Abstractions.PoisonMessageBehavior.ContinueAfterDeadLetter = 1 -> KafkaHighThroughput.Consumer.Abstractions.PoisonMessageBehavior
+KafkaHighThroughput.Consumer.Abstractions.PoisonMessageBehavior.StopConsumer = 0 -> KafkaHighThroughput.Consumer.Abstractions.PoisonMessageBehavior
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.BatchMaxLinger.get -> System.TimeSpan
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.BatchMaxLinger.init -> void
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.BatchMaxSize.get -> int
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.BatchMaxSize.init -> void
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.ChannelCapacity.get -> int
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.ChannelCapacity.init -> void
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.ConsumerConfig.get -> Confluent.Kafka.ConsumerConfig!
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.ConsumerConfig.init -> void
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.DeferredBufferCapacity.get -> int
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.DeferredBufferCapacity.init -> void
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.KafkaConsumerSettings() -> void
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.MaxDegreeOfParallelism.get -> int
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.MaxDegreeOfParallelism.init -> void
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.PollTimeout.get -> System.TimeSpan
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.PollTimeout.init -> void
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.ShutdownDrainTimeout.get -> System.TimeSpan
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.ShutdownDrainTimeout.init -> void
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.Topics.get -> System.Collections.Generic.IReadOnlyList<string!>!
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.Topics.init -> void
+KafkaHighThroughput.Diagnostics.KafkaDiagnostics
+KafkaHighThroughput.Extensions.ProducerServiceCollectionExtensions
+KafkaHighThroughput.Hosting.Abstractions.ConsumerConcurrencyScope
+KafkaHighThroughput.Hosting.Abstractions.ConsumerConcurrencyScope.PerMessage = 0 -> KafkaHighThroughput.Hosting.Abstractions.ConsumerConcurrencyScope
+KafkaHighThroughput.Hosting.Abstractions.ConsumerConcurrencyScope.PerWorker = 1 -> KafkaHighThroughput.Hosting.Abstractions.ConsumerConcurrencyScope
+KafkaHighThroughput.Hosting.Abstractions.IKafkaConsumerConfigProvider
+KafkaHighThroughput.Hosting.Abstractions.IKafkaConsumerConfigProvider.GetSettingsAsync(string! consumerName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<KafkaHighThroughput.Hosting.Abstractions.KafkaConsumerWorkerConfiguration!>!
+KafkaHighThroughput.Hosting.Abstractions.IKafkaConsumerConfigRepository
+KafkaHighThroughput.Hosting.Abstractions.IKafkaConsumerConfigRepository.GetByNameAsync(string! consumerName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions?>!
+KafkaHighThroughput.Hosting.Abstractions.IKafkaProducerClient<TKey, TValue>
+KafkaHighThroughput.Hosting.Abstractions.IKafkaProducerClient<TKey, TValue>.OnInitialized(KafkaHighThroughput.Producer.Abstractions.IKafkaProducer<TKey, TValue>! producer) -> void
+KafkaHighThroughput.Hosting.Abstractions.IKafkaProducerClient<TKey, TValue>.ProducerName.get -> string!
+KafkaHighThroughput.Hosting.Abstractions.IKafkaProducerConfigProvider
+KafkaHighThroughput.Hosting.Abstractions.IKafkaProducerConfigProvider.GetSettingsAsync(string! producerName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<KafkaHighThroughput.Producer.Configuration.KafkaProducerSettings!>!
+KafkaHighThroughput.Hosting.Abstractions.IKafkaProducerConfigRepository
+KafkaHighThroughput.Hosting.Abstractions.IKafkaProducerConfigRepository.GetByNameAsync(string! producerName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions?>!
+KafkaHighThroughput.Hosting.Abstractions.IKafkaTopicConsumer<TKey, TValue>
+KafkaHighThroughput.Hosting.Abstractions.IKafkaTopicConsumer<TKey, TValue>.ConsumerName.get -> string!
+KafkaHighThroughput.Hosting.Abstractions.IKafkaTopicConsumer<TKey, TValue>.HandleAsync(Confluent.Kafka.ConsumeResult<TKey, TValue>! message, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+KafkaHighThroughput.Hosting.Abstractions.IKafkaTopicConsumer<TKey, TValue>.Scope.get -> KafkaHighThroughput.Hosting.Abstractions.ConsumerConcurrencyScope
+KafkaHighThroughput.Hosting.Abstractions.KafkaConfigurationNotFoundException
+KafkaHighThroughput.Hosting.Abstractions.KafkaConfigurationNotFoundException.KafkaConfigurationNotFoundException(string! message) -> void
+KafkaHighThroughput.Hosting.Abstractions.KafkaConsumerWorkerConfiguration
+KafkaHighThroughput.Hosting.Abstractions.KafkaConsumerWorkerConfiguration.HandlerTimeout.get -> System.TimeSpan?
+KafkaHighThroughput.Hosting.Abstractions.KafkaConsumerWorkerConfiguration.HandlerTimeout.init -> void
+KafkaHighThroughput.Hosting.Abstractions.KafkaConsumerWorkerConfiguration.KafkaConsumerWorkerConfiguration() -> void
+KafkaHighThroughput.Hosting.Abstractions.KafkaConsumerWorkerConfiguration.PoisonMessageBehavior.get -> KafkaHighThroughput.Consumer.Abstractions.PoisonMessageBehavior
+KafkaHighThroughput.Hosting.Abstractions.KafkaConsumerWorkerConfiguration.PoisonMessageBehavior.init -> void
+KafkaHighThroughput.Hosting.Abstractions.KafkaConsumerWorkerConfiguration.ProcessingMode.get -> KafkaHighThroughput.Consumer.Abstractions.BatchProcessingMode
+KafkaHighThroughput.Hosting.Abstractions.KafkaConsumerWorkerConfiguration.ProcessingMode.init -> void
+KafkaHighThroughput.Hosting.Abstractions.KafkaConsumerWorkerConfiguration.RetryInitialDelay.get -> System.TimeSpan
+KafkaHighThroughput.Hosting.Abstractions.KafkaConsumerWorkerConfiguration.RetryInitialDelay.init -> void
+KafkaHighThroughput.Hosting.Abstractions.KafkaConsumerWorkerConfiguration.RetryMaxAttempts.get -> int
+KafkaHighThroughput.Hosting.Abstractions.KafkaConsumerWorkerConfiguration.RetryMaxAttempts.init -> void
+KafkaHighThroughput.Hosting.Abstractions.KafkaConsumerWorkerConfiguration.Settings.get -> KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings!
+KafkaHighThroughput.Hosting.Abstractions.KafkaConsumerWorkerConfiguration.Settings.init -> void
+KafkaHighThroughput.Hosting.Abstractions.KafkaProducerClientBase<TKey, TValue>
+KafkaHighThroughput.Hosting.Abstractions.KafkaProducerClientBase<TKey, TValue>.DisposeAsync() -> System.Threading.Tasks.ValueTask
+KafkaHighThroughput.Hosting.Abstractions.KafkaProducerClientBase<TKey, TValue>.FlushAsync(System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+KafkaHighThroughput.Hosting.Abstractions.KafkaProducerClientBase<TKey, TValue>.GetMetricsAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot>!
+KafkaHighThroughput.Hosting.Abstractions.KafkaProducerClientBase<TKey, TValue>.GetProducerAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KafkaHighThroughput.Producer.Abstractions.IKafkaProducer<TKey, TValue>!>!
+KafkaHighThroughput.Hosting.Abstractions.KafkaProducerClientBase<TKey, TValue>.KafkaProducerClientBase() -> void
+KafkaHighThroughput.Hosting.Abstractions.KafkaProducerClientBase<TKey, TValue>.OnInitialized(KafkaHighThroughput.Producer.Abstractions.IKafkaProducer<TKey, TValue>! producer) -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.AutoOffsetReset.get -> string!
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.AutoOffsetReset.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.BatchMaxLingerMs.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.BatchMaxLingerMs.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.BatchMaxSize.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.BatchMaxSize.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.BootstrapServers.get -> string!
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.BootstrapServers.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.ChannelCapacity.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.ChannelCapacity.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.FetchMinBytes.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.FetchMinBytes.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.FetchWaitMaxMs.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.FetchWaitMaxMs.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.GroupId.get -> string!
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.GroupId.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.HandlerTimeoutMs.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.HandlerTimeoutMs.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.KafkaConsumerWorkerOptions() -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.MaxDegreeOfParallelism.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.MaxDegreeOfParallelism.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.MaxPollIntervalMs.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.MaxPollIntervalMs.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.Name.get -> string!
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.Name.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.PartitionAssignmentStrategy.get -> string!
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.PartitionAssignmentStrategy.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.PoisonMessageBehavior.get -> string!
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.PoisonMessageBehavior.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.PollTimeoutMs.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.PollTimeoutMs.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.ProcessingMode.get -> string!
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.ProcessingMode.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.RetryInitialDelayMs.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.RetryInitialDelayMs.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.RetryMaxAttempts.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.RetryMaxAttempts.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.SessionTimeoutMs.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.SessionTimeoutMs.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.ShutdownDrainTimeoutSeconds.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.ShutdownDrainTimeoutSeconds.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.Topics.get -> System.Collections.Generic.List<string!>!
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.Topics.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkersOptions
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkersOptions.Consumers.get -> System.Collections.Generic.List<KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions!>!
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkersOptions.Consumers.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkersOptions.KafkaConsumerWorkersOptions() -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.Acks.get -> string!
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.Acks.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.BatchSize.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.BatchSize.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.BootstrapServers.get -> string!
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.BootstrapServers.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.ChannelCapacity.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.ChannelCapacity.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.CompressionType.get -> string!
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.CompressionType.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.EnableIdempotence.get -> bool
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.EnableIdempotence.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.EnableMetrics.get -> bool
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.EnableMetrics.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.EnableSharding.get -> bool
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.EnableSharding.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.KafkaProducerClientOptions() -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.LingerMs.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.LingerMs.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.Name.get -> string!
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.Name.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.QueueBufferingMaxKbytes.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.QueueBufferingMaxKbytes.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.QueueBufferingMaxMessages.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.QueueBufferingMaxMessages.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.ShardCount.get -> int
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions.ShardCount.set -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientsOptions
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientsOptions.KafkaProducerClientsOptions() -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientsOptions.Producers.get -> System.Collections.Generic.List<KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientOptions!>!
+KafkaHighThroughput.Hosting.Configuration.KafkaProducerClientsOptions.Producers.set -> void
+KafkaHighThroughput.Hosting.Extensions.KafkaConsumerWorkerServiceCollectionExtensions
+KafkaHighThroughput.Hosting.Extensions.KafkaHealthCheckExtensions
+KafkaHighThroughput.Hosting.Extensions.KafkaProducerClientServiceCollectionExtensions
+KafkaHighThroughput.Hosting.Extensions.KafkaWorkerExceptionBehavior
+KafkaHighThroughput.Hosting.Extensions.KafkaWorkerExceptionBehavior.LogOnly = 0 -> KafkaHighThroughput.Hosting.Extensions.KafkaWorkerExceptionBehavior
+KafkaHighThroughput.Hosting.Extensions.KafkaWorkerExceptionBehavior.StopHost = 1 -> KafkaHighThroughput.Hosting.Extensions.KafkaWorkerExceptionBehavior
+KafkaHighThroughput.Hosting.Health.KafkaHealthCheckOptions
+KafkaHighThroughput.Hosting.Health.KafkaHealthCheckOptions.KafkaHealthCheckOptions() -> void
+KafkaHighThroughput.Hosting.Health.KafkaHealthCheckOptions.MaximumHealthyLag.get -> long?
+KafkaHighThroughput.Hosting.Health.KafkaHealthCheckOptions.MaximumHealthyLag.set -> void
+KafkaHighThroughput.Hosting.Health.KafkaHealthCheckOptions.MaximumPollAge.get -> System.TimeSpan
+KafkaHighThroughput.Hosting.Health.KafkaHealthCheckOptions.MaximumPollAge.set -> void
+KafkaHighThroughput.Hosting.Health.KafkaHealthCheckOptions.RequireConsumerAssignment.get -> bool
+KafkaHighThroughput.Hosting.Health.KafkaHealthCheckOptions.RequireConsumerAssignment.set -> void
+KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder
+KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder.AddConsumerLagMonitoring(System.TimeSpan? interval = null, System.TimeSpan? requestTimeout = null) -> KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder!
+KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder.AddConsumerWorkers(string! sectionName = "KafkaConsumerWorkers", KafkaHighThroughput.Hosting.Extensions.KafkaWorkerExceptionBehavior exceptionBehavior = KafkaHighThroughput.Hosting.Extensions.KafkaWorkerExceptionBehavior.LogOnly) -> KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder!
+KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder.AddHealthChecks(System.Action<KafkaHighThroughput.Hosting.Health.KafkaHealthCheckOptions!>? configure = null) -> KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder!
+KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder.AddJsonSerialization<T>(System.Text.Json.JsonSerializerOptions? options = null) -> KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder!
+KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder.AddProducerClient<TClient, TKey, TValue>() -> KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder!
+KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder.AddProducerClients(string! sectionName = "KafkaProducerClients") -> KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder!
+KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder.AddTopicConsumer<TConsumer, TKey, TValue>() -> KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder!
+KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder.Configuration.get -> Microsoft.Extensions.Configuration.IConfiguration!
+KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder.Services.get -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+KafkaHighThroughput.Hosting.KafkaHighThroughputBuilderExtensions
+KafkaHighThroughput.Producer.Abstractions.IKafkaProducer<TKey, TValue>
+KafkaHighThroughput.Producer.Abstractions.IKafkaProducer<TKey, TValue>.Flush(System.TimeSpan timeout) -> void
+KafkaHighThroughput.Producer.Abstractions.IKafkaProducer<TKey, TValue>.GetMetrics() -> KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot
+KafkaHighThroughput.Producer.Abstractions.IKafkaProducer<TKey, TValue>.ProduceAndWaitForDeliveryAsync(string! topic, TKey? key, TValue value, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Confluent.Kafka.DeliveryResult<TKey, TValue>!>!
+KafkaHighThroughput.Producer.Abstractions.IKafkaProducer<TKey, TValue>.ProduceAsync(string! topic, TKey? key, TValue value, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+KafkaHighThroughput.Producer.Abstractions.IKafkaProducerProvider
+KafkaHighThroughput.Producer.Abstractions.IKafkaProducerProvider.GetProducer<TKey, TValue>(string! name) -> KafkaHighThroughput.Producer.Abstractions.IKafkaProducer<TKey, TValue>!
+KafkaHighThroughput.Producer.Abstractions.IProducerDeliveryFailureSink<TKey, TValue>
+KafkaHighThroughput.Producer.Abstractions.IProducerDeliveryFailureSink<TKey, TValue>.HandleAsync(KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>! failure, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+KafkaHighThroughput.Producer.Abstractions.IProducerMetrics
+KafkaHighThroughput.Producer.Abstractions.IProducerMetrics.RecordDelivered() -> void
+KafkaHighThroughput.Producer.Abstractions.IProducerMetrics.RecordFailed() -> void
+KafkaHighThroughput.Producer.Abstractions.IProducerMetrics.RecordProduced() -> void
+KafkaHighThroughput.Producer.Abstractions.IProducerMetrics.Snapshot() -> KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot
+KafkaHighThroughput.Producer.Abstractions.KafkaTopicProducer<TKey, TValue>
+KafkaHighThroughput.Producer.Abstractions.KafkaTopicProducer<TKey, TValue>.ProduceAndWaitForDeliveryAsync(TKey? key, TValue value, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Confluent.Kafka.DeliveryResult<TKey, TValue>!>!
+KafkaHighThroughput.Producer.Abstractions.KafkaTopicProducer<TKey, TValue>.ProduceAsync(TKey? key, TValue value, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+KafkaHighThroughput.Producer.Abstractions.KafkaTopicProducer<TKey, TValue>.Topic.get -> string!
+KafkaHighThroughput.Producer.Abstractions.KafkaTopicProducerExtensions
+KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>
+KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.<Clone>$() -> KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>!
+KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.Deconstruct(out string! Topic, out Confluent.Kafka.Partition Partition, out TKey? Key, out TValue? Value, out Confluent.Kafka.Error! Error) -> void
+KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.Equals(KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>? other) -> bool
+KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.Error.get -> Confluent.Kafka.Error!
+KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.Error.init -> void
+KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.Key.get -> TKey?
+KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.Key.init -> void
+KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.Partition.get -> Confluent.Kafka.Partition
+KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.Partition.init -> void
+KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.ProducerDeliveryFailure(string! Topic, Confluent.Kafka.Partition Partition, TKey? Key, TValue? Value, Confluent.Kafka.Error! Error) -> void
+KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.Topic.get -> string!
+KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.Topic.init -> void
+KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.Value.get -> TValue?
+KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.Value.init -> void
+KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot
+KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot.Deconstruct(out long Produced, out long Delivered, out long Failed) -> void
+KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot.Delivered.get -> long
+KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot.Delivered.init -> void
+KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot.Equals(KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot other) -> bool
+KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot.Failed.get -> long
+KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot.Failed.init -> void
+KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot.Produced.get -> long
+KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot.Produced.init -> void
+KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot.ProducerMetricsSnapshot() -> void
+KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot.ProducerMetricsSnapshot(long Produced, long Delivered, long Failed) -> void
+KafkaHighThroughput.Producer.Configuration.KafkaProducerSettings
+KafkaHighThroughput.Producer.Configuration.KafkaProducerSettings.ChannelCapacity.get -> int
+KafkaHighThroughput.Producer.Configuration.KafkaProducerSettings.ChannelCapacity.init -> void
+KafkaHighThroughput.Producer.Configuration.KafkaProducerSettings.EnableMetrics.get -> bool
+KafkaHighThroughput.Producer.Configuration.KafkaProducerSettings.EnableMetrics.init -> void
+KafkaHighThroughput.Producer.Configuration.KafkaProducerSettings.EnableSharding.get -> bool
+KafkaHighThroughput.Producer.Configuration.KafkaProducerSettings.EnableSharding.init -> void
+KafkaHighThroughput.Producer.Configuration.KafkaProducerSettings.KafkaProducerSettings() -> void
+KafkaHighThroughput.Producer.Configuration.KafkaProducerSettings.ProducerConfig.get -> Confluent.Kafka.ProducerConfig!
+KafkaHighThroughput.Producer.Configuration.KafkaProducerSettings.ProducerConfig.init -> void
+KafkaHighThroughput.Producer.Configuration.KafkaProducerSettings.ShardCount.get -> int
+KafkaHighThroughput.Producer.Configuration.KafkaProducerSettings.ShardCount.init -> void
+KafkaHighThroughput.Serialization.IKafkaDeserializer<T>
+KafkaHighThroughput.Serialization.IKafkaDeserializer<T>.Deserialize(System.ReadOnlySpan<byte> payload) -> T
+KafkaHighThroughput.Serialization.IKafkaNullableDeserializer<T>
+KafkaHighThroughput.Serialization.IKafkaNullableDeserializer<T>.Deserialize(System.ReadOnlySpan<byte> payload, bool isNull) -> T
+KafkaHighThroughput.Serialization.IKafkaSerializer<T>
+KafkaHighThroughput.Serialization.IKafkaSerializer<T>.Serialize(T value) -> byte[]!
+KafkaHighThroughput.Serialization.SystemTextJsonKafkaSerializer<T>
+KafkaHighThroughput.Serialization.SystemTextJsonKafkaSerializer<T>.Deserialize(System.ReadOnlySpan<byte> payload) -> T
+KafkaHighThroughput.Serialization.SystemTextJsonKafkaSerializer<T>.Serialize(T value) -> byte[]!
+KafkaHighThroughput.Serialization.SystemTextJsonKafkaSerializer<T>.SystemTextJsonKafkaSerializer(System.Text.Json.JsonSerializerOptions? options = null) -> void
+override KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.Equals(object? obj) -> bool
+override KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.GetHashCode() -> int
+override KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.ToString() -> string!
+override KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot.GetHashCode() -> int
+static KafkaHighThroughput.Diagnostics.KafkaDiagnostics.ActivitySource.get -> System.Diagnostics.ActivitySource!
+static KafkaHighThroughput.Extensions.ProducerServiceCollectionExtensions.AddKafkaProducer<TKey, TValue>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, KafkaHighThroughput.Producer.Configuration.KafkaProducerSettings! settings) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static KafkaHighThroughput.Extensions.ProducerServiceCollectionExtensions.AddKafkaProducer<TKey, TValue>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! name, KafkaHighThroughput.Producer.Configuration.KafkaProducerSettings! settings) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static KafkaHighThroughput.Hosting.Extensions.KafkaConsumerWorkerServiceCollectionExtensions.AddKafkaBatchConsumer<TKey, TValue>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings! settings, KafkaHighThroughput.Consumer.Abstractions.BatchProcessingMode processingMode = KafkaHighThroughput.Consumer.Abstractions.BatchProcessingMode.Parallel, int retryMaxAttempts = 3, System.TimeSpan? retryInitialDelay = null, KafkaHighThroughput.Consumer.Abstractions.IDeadLetterHandler<TKey, TValue>? deadLetterHandler = null, KafkaHighThroughput.Consumer.Abstractions.PoisonMessageBehavior poisonMessageBehavior = KafkaHighThroughput.Consumer.Abstractions.PoisonMessageBehavior.StopConsumer, System.TimeSpan? handlerTimeout = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static KafkaHighThroughput.Hosting.Extensions.KafkaConsumerWorkerServiceCollectionExtensions.AddKafkaConsumerLagMonitoring(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.TimeSpan? interval = null, System.TimeSpan? requestTimeout = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static KafkaHighThroughput.Hosting.Extensions.KafkaConsumerWorkerServiceCollectionExtensions.AddKafkaConsumerWorkers(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, string! configSectionName = "KafkaConsumerWorkers", KafkaHighThroughput.Hosting.Extensions.KafkaWorkerExceptionBehavior onUnhandledWorkerException = KafkaHighThroughput.Hosting.Extensions.KafkaWorkerExceptionBehavior.LogOnly) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static KafkaHighThroughput.Hosting.Extensions.KafkaConsumerWorkerServiceCollectionExtensions.AddKafkaTopicConsumer<TConsumer, TKey, TValue>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static KafkaHighThroughput.Hosting.Extensions.KafkaConsumerWorkerServiceCollectionExtensions.UseCompositeConfigProvider(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static KafkaHighThroughput.Hosting.Extensions.KafkaConsumerWorkerServiceCollectionExtensions.UseDatabaseConfigProvider(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static KafkaHighThroughput.Hosting.Extensions.KafkaHealthCheckExtensions.AddKafkaConsumerHealthCheck(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! consumerName, string? healthCheckName = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static KafkaHighThroughput.Hosting.Extensions.KafkaHealthCheckExtensions.AddKafkaHighThroughputHealthChecks(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<KafkaHighThroughput.Hosting.Health.KafkaHealthCheckOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static KafkaHighThroughput.Hosting.Extensions.KafkaHealthCheckExtensions.AddKafkaProducerHealthCheck(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! producerName, string? healthCheckName = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static KafkaHighThroughput.Hosting.Extensions.KafkaProducerClientServiceCollectionExtensions.AddKafkaProducerClient<TClient, TKey, TValue>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static KafkaHighThroughput.Hosting.Extensions.KafkaProducerClientServiceCollectionExtensions.AddKafkaProducerClients(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, string! configSectionName = "KafkaProducerClients") -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static KafkaHighThroughput.Hosting.Extensions.KafkaProducerClientServiceCollectionExtensions.UseCompositeProducerConfigProvider(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static KafkaHighThroughput.Hosting.Extensions.KafkaProducerClientServiceCollectionExtensions.UseDatabaseProducerConfigProvider(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static KafkaHighThroughput.Hosting.KafkaHighThroughputBuilderExtensions.AddKafkaHighThroughput(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder!
+static KafkaHighThroughput.Producer.Abstractions.KafkaTopicProducerExtensions.ForTopic<TKey, TValue>(this KafkaHighThroughput.Producer.Abstractions.IKafkaProducer<TKey, TValue>! producer, string! topic) -> KafkaHighThroughput.Producer.Abstractions.KafkaTopicProducer<TKey, TValue>!
+static KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.operator !=(KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>? left, KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>? right) -> bool
+static KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>.operator ==(KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>? left, KafkaHighThroughput.Producer.Abstractions.ProducerDeliveryFailure<TKey, TValue>? right) -> bool
+static KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot.operator !=(KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot left, KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot right) -> bool
+static KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot.operator ==(KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot left, KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot right) -> bool
+static readonly KafkaHighThroughput.Consumer.Abstractions.NullDeadLetterHandler<TKey, TValue>.Instance -> KafkaHighThroughput.Consumer.Abstractions.NullDeadLetterHandler<TKey, TValue>!
+~override KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot.Equals(object obj) -> bool
+~override KafkaHighThroughput.Producer.Abstractions.ProducerMetricsSnapshot.ToString() -> string
+KafkaHighThroughput.Hosting.Abstractions.IKafkaTransactionContext<TKey, TValue>
+KafkaHighThroughput.Hosting.Abstractions.IKafkaTransactionContext<TKey, TValue>.ProduceAsync(string! topic, TKey? key, TValue value, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Confluent.Kafka.DeliveryResult<TKey, TValue>!>!
+KafkaHighThroughput.Hosting.Abstractions.IKafkaTransactionalTopicConsumer<TInputKey, TInputValue, TOutputKey, TOutputValue>
+KafkaHighThroughput.Hosting.Abstractions.IKafkaTransactionalTopicConsumer<TInputKey, TInputValue, TOutputKey, TOutputValue>.ConsumerName.get -> string!
+KafkaHighThroughput.Hosting.Abstractions.IKafkaTransactionalTopicConsumer<TInputKey, TInputValue, TOutputKey, TOutputValue>.HandleAsync(Confluent.Kafka.ConsumeResult<TInputKey, TInputValue>! message, KafkaHighThroughput.Hosting.Abstractions.IKafkaTransactionContext<TOutputKey, TOutputValue>! transaction, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+KafkaHighThroughput.Hosting.Abstractions.IKafkaTransactionalTopicConsumer<TInputKey, TInputValue, TOutputKey, TOutputValue>.HandleDeadLetterAsync(Confluent.Kafka.ConsumeResult<TInputKey, TInputValue>! message, System.Exception! exception, KafkaHighThroughput.Hosting.Abstractions.IKafkaTransactionContext<TOutputKey, TOutputValue>! transaction, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder.AddTransactionalTopicConsumer<TConsumer, TInputKey, TInputValue, TOutputKey, TOutputValue>(string! transactionalId, System.TimeSpan? transactionTimeout = null) -> KafkaHighThroughput.Hosting.KafkaHighThroughputBuilder!
+KafkaHighThroughput.Consumer.Abstractions.ConsumerShutdownMode
+KafkaHighThroughput.Consumer.Abstractions.ConsumerShutdownMode.Bounded = 1 -> KafkaHighThroughput.Consumer.Abstractions.ConsumerShutdownMode
+KafkaHighThroughput.Consumer.Abstractions.ConsumerShutdownMode.Graceful = 0 -> KafkaHighThroughput.Consumer.Abstractions.ConsumerShutdownMode
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.ShutdownMode.get -> KafkaHighThroughput.Consumer.Abstractions.ConsumerShutdownMode
+KafkaHighThroughput.Consumer.Configuration.KafkaConsumerSettings.ShutdownMode.init -> void
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.ShutdownMode.get -> string!
+KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkerOptions.ShutdownMode.set -> void
+KafkaHighThroughput.Serialization.IKafkaNullableSerializer<T>
+KafkaHighThroughput.Serialization.IKafkaNullableSerializer<T>.SerializeNullable(T value) -> byte[]?

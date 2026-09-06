@@ -1,0 +1,14 @@
+{
+  "profiles": {
+    "WebApiSample": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "launchUrl": "",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "http://localhost:56787"
+    }
+  }
+}
+//;https://localhost:56786;

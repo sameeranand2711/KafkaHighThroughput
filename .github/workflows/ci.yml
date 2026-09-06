@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Restore
+        run: dotnet restore KafkaHighThroughput.sln
+      - name: Build with warnings as errors
+        run: dotnet build KafkaHighThroughput.sln --configuration Release --no-restore -p:TreatWarningsAsErrors=true -p:ContinuousIntegrationBuild=true
+      - name: Run unit tests and show integration skips
+        run: dotnet test KafkaHighThroughput.sln --configuration Release --no-build --no-restore
+      - name: Validate NuGet and symbol packages
+        run: dotnet pack src/KafkaHighThroughput/KafkaHighThroughput.csproj --configuration Release --no-build --no-restore -p:ContinuousIntegrationBuild=true --output artifacts/ci-pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-packages
+          path: artifacts/ci-pack/*.*nupkg
+
+  kafka-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KAFKA_INTEGRATION_TESTS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Restore
+        run: dotnet restore tests/KafkaHighThroughput.IntegrationTests/KafkaHighThroughput.IntegrationTests.csproj
+      - name: Run required Docker-backed Kafka tests
+        run: dotnet test tests/KafkaHighThroughput.IntegrationTests/KafkaHighThroughput.IntegrationTests.csproj --configuration Release --no-restore -p:TreatWarningsAsErrors=true -p:ContinuousIntegrationBuild=true --logger "console;verbosity=normal"

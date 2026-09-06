@@ -1,0 +1,73 @@
+using KafkaHighThroughput.Hosting.Abstractions;
+using KafkaHighThroughput.Hosting.Configuration;
+using Microsoft.EntityFrameworkCore;
+
+namespace WebApiSample;
+
+/// <summary>
+/// Example EF Core-backed implementation of <see cref="IKafkaConsumerConfigRepository"/>.
+/// Register this (scoped, to match your DbContext's lifetime) and call
+/// <c>services.UseDatabaseConfigProvider()</c> or <c>UseCompositeConfigProvider()</c>
+/// in Program.cs to have consumer settings sourced from this table instead of (or in
+/// addition to) appsettings.json.
+///
+/// This is illustrative - adapt the entity shape and query to your actual schema.
+/// Rename this file from .cs.txt to .cs, and uncomment the EF Core PackageReference
+/// in WebApiSample.csproj, to actually build/run this.
+/// </summary>
+public sealed class EfCoreKafkaConsumerConfigRepository : IKafkaConsumerConfigRepository
+{
+    private readonly SampleDbContext _dbContext;
+
+    public EfCoreKafkaConsumerConfigRepository(SampleDbContext dbContext)
+    {
+        _dbContext = dbContext;
+    }
+
+    public async Task<KafkaConsumerWorkerOptions?> GetByNameAsync(string consumerName, CancellationToken cancellationToken)
+    {
+        var entity = await _dbContext.KafkaConsumerConfigs
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.Name == consumerName, cancellationToken);
+
+        if (entity is null) return null;
+
+        return new KafkaConsumerWorkerOptions
+        {
+            Name = entity.Name,
+            BootstrapServers = entity.BootstrapServers,
+            GroupId = entity.GroupId,
+            Topics = entity.TopicsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
+            AutoOffsetReset = entity.AutoOffsetReset,
+            BatchMaxSize = entity.BatchMaxSize,
+            BatchMaxLingerMs = entity.BatchMaxLingerMs,
+            ProcessingMode = entity.ProcessingMode,
+            RetryMaxAttempts = entity.RetryMaxAttempts,
+            RetryInitialDelayMs = entity.RetryInitialDelayMs,
+        };
+    }
+}
+
+/// <summary>Illustrative DbContext - replace with your application's real one.</summary>
+public sealed class SampleDbContext : DbContext
+{
+    public SampleDbContext(DbContextOptions<SampleDbContext> options) : base(options) { }
+
+    public DbSet<KafkaConsumerConfigEntity> KafkaConsumerConfigs => Set<KafkaConsumerConfigEntity>();
+}
+
+/// <summary>Illustrative entity shape for a "kafka consumer config" table.</summary>
+public sealed class KafkaConsumerConfigEntity
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string BootstrapServers { get; set; } = string.Empty;
+    public string GroupId { get; set; } = string.Empty;
+    public string TopicsCsv { get; set; } = string.Empty;
+    public string AutoOffsetReset { get; set; } = "Earliest";
+    public int BatchMaxSize { get; set; } = 5_000;
+    public int BatchMaxLingerMs { get; set; } = 200;
+    public string ProcessingMode { get; set; } = "Parallel";
+    public int RetryMaxAttempts { get; set; } = 3;
+    public int RetryInitialDelayMs { get; set; } = 100;
+}
