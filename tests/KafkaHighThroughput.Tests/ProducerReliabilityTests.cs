@@ -298,6 +298,60 @@ public sealed class ProducerReliabilityTests
         Assert.Equal(PersistenceStatus.Persisted, result.Status);
     }
 
+    [Fact]
+    public async Task Shutdown_cancellation_completes_request_dequeued_after_blocked_produce()
+    {
+        var producer = ProducerProxy.Create();
+        var dispatcher = Dispatcher(new FakePool(producer.Producer), new RecordingMetrics(),
+            drainTimeout: TimeSpan.FromMilliseconds(20));
+        var cancellation = (CancellationTokenSource)typeof(KafkaProducerDispatcher<string, string>)
+            .GetField("_cts", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(dispatcher)!;
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        producer.ProduceHandler = (_, topic, message, callback) =>
+        {
+            if (message.Key == "first")
+            {
+                blocked.TrySetResult();
+                if (!cancellation.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(5)))
+                    throw new TimeoutException("Disposal did not cancel the blocked pump.");
+            }
+            callback(Success(topic, message));
+        };
+
+        await dispatcher.ProduceAsync("orders", "first", "payload");
+        await blocked.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var delivery = dispatcher.ProduceAndWaitForDeliveryAsync("orders", "second", "payload");
+        await dispatcher.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => delivery.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(1, producer.ProduceCount);
+    }
+
+    [Fact]
+    public async Task Throwing_failure_metrics_cannot_strand_local_failure_or_stop_the_pump()
+    {
+        var producer = ProducerProxy.Create();
+        var failure = new KafkaException(new Error(ErrorCode.Local_ValueSerialization));
+        producer.ProduceHandler = (_, topic, message, callback) =>
+        {
+            if (message.Key == "bad")
+                throw failure;
+            callback(Success(topic, message));
+        };
+        var sink = new RecordingFailureSink(1);
+        await using var dispatcher = Dispatcher(new FakePool(producer.Producer), new ThrowingMetrics(),
+            failureSink: sink);
+
+        var actual = await Assert.ThrowsAsync<KafkaException>(() =>
+            dispatcher.ProduceAndWaitForDeliveryAsync("orders", "bad", "payload")
+                .WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Same(failure, actual);
+        await sink.ExpectedCountReached.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var delivered = await dispatcher.ProduceAndWaitForDeliveryAsync("orders", "good", "payload")
+            .WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(PersistenceStatus.Persisted, delivered.Status);
+    }
+
     private static KafkaProducerDispatcher<string, string> Dispatcher(
         FakePool pool,
         IProducerMetrics metrics,

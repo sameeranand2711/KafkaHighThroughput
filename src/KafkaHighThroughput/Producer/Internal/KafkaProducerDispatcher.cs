@@ -200,8 +200,8 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
 
                 while (reader.TryRead(out var envelope))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
                     inFlight = envelope;
+                    cancellationToken.ThrowIfCancellationRequested();
                     var producer = _pool.Rent(envelope.Key);
                     await ProduceEnvelopeAsync(producer, envelope, cancellationToken);
                     inFlight = null;
@@ -368,12 +368,20 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
 
     private void FailEnvelope(Envelope envelope, Exception exception)
     {
+        // Complete the request before invoking any observational callbacks.
+        envelope.Completion?.TrySetException(exception);
         var error = exception is KafkaException kafkaException
             ? kafkaException.Error
             : new Error(ErrorCode.Local_Fail, exception.Message);
-        _metrics.RecordFailed();
+        try
+        {
+            _metrics.RecordFailed();
+        }
+        catch (Exception metricsException)
+        {
+            _logger.LogWarning(metricsException, "Producer failure metrics callback threw for topic {Topic}", envelope.Topic);
+        }
         _failureDispatcher.ReportLocalFailure(envelope.Topic, envelope.Key, envelope.Value, error);
-        envelope.Completion?.TrySetException(exception);
         _logger.LogWarning(
             KafkaLogEvents.ProducerDeliveryFailed,
             exception,
