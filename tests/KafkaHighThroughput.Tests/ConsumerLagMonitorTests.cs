@@ -96,7 +96,7 @@ public sealed class ConsumerLagMonitorTests
         var metrics = new RecordingMetrics();
         var owner = new ConsumerOwner<string, string>(
             Settings(),
-            Channel.CreateUnbounded<ConsumeResult<string, string>>().Writer,
+            Channel.CreateUnbounded<OwnedRecord<string, string>>().Writer,
             metrics,
             NullLoggerFactory.Instance,
             consumerFactory: _ => consumer.Consumer);

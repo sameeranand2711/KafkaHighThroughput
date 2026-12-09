@@ -12,11 +12,76 @@ using KafkaHighThroughput.Producer.Internal;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace KafkaHighThroughput.Tests;
 
 public sealed class ObservabilityTests
 {
+    [Fact]
+    public void Low_level_retry_rejects_undefined_poison_behavior()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ExponentialBackoffRetryPolicy<string, string>(
+            1, TimeSpan.Zero, NullDeadLetterHandler<string, string>.Instance,
+            NullConsumerMetrics.Instance, NullLogger.Instance, (PoisonMessageBehavior)999));
+    }
+
+    [Fact]
+    public async Task Handler_that_ignores_timeout_cancellation_is_never_retried_concurrently()
+    {
+        var timeoutObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseHandler = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        var active = 0;
+        var maximumActive = 0;
+        var policy = new ExponentialBackoffRetryPolicy<string, string>(
+            2,
+            TimeSpan.Zero,
+            NullDeadLetterHandler<string, string>.Instance,
+            NullConsumerMetrics.Instance,
+            NullLogger.Instance,
+            handlerTimeout: TimeSpan.FromMilliseconds(25));
+
+        var execution = policy.ExecuteAsync(
+            Message(0, 1),
+            async (_, token) =>
+            {
+                Interlocked.Increment(ref attempts);
+                var current = Interlocked.Increment(ref active);
+                var observedMaximum = Volatile.Read(ref maximumActive);
+                while (current > observedMaximum)
+                {
+                    var previous = Interlocked.CompareExchange(
+                        ref maximumActive,
+                        current,
+                        observedMaximum);
+                    if (previous == observedMaximum)
+                        break;
+                    observedMaximum = previous;
+                }
+                using var registration = token.Register(() => timeoutObserved.TrySetResult());
+                try
+                {
+                    await releaseHandler.Task;
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref active);
+                }
+            },
+            CancellationToken.None);
+
+        await timeoutObserved.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(execution.IsCompleted);
+        Assert.Equal(1, attempts);
+        Assert.Equal(1, maximumActive);
+
+        releaseHandler.TrySetResult();
+        await execution.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(1, attempts);
+        Assert.Equal(1, maximumActive);
+    }
+
     [Fact]
     public async Task Handler_timeout_is_reported_as_processing_failure()
     {
@@ -103,6 +168,53 @@ public sealed class ObservabilityTests
     }
 
     [Fact]
+    public void Every_consumer_metric_carries_the_configured_consumer_identity()
+    {
+        var measurements = new ConcurrentBag<(string Instrument, string? Consumer)>();
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, meterListener) =>
+            {
+                if (instrument.Meter.Name == KafkaDiagnostics.ConsumerMeterName)
+                    meterListener.EnableMeasurementEvents(instrument);
+            },
+        };
+        void Capture(Instrument instrument, ReadOnlySpan<KeyValuePair<string, object?>> tags)
+        {
+            string? consumer = null;
+            foreach (var tag in tags)
+                if (tag.Key == "consumer") consumer = tag.Value?.ToString();
+            measurements.Add((instrument.Name, consumer));
+        }
+        listener.SetMeasurementEventCallback<long>((instrument, _, tags, _) => Capture(instrument, tags));
+        listener.SetMeasurementEventCallback<int>((instrument, _, tags, _) => Capture(instrument, tags));
+        listener.SetMeasurementEventCallback<double>((instrument, _, tags, _) => Capture(instrument, tags));
+        listener.Start();
+        using var metrics = new DiagnosticsConsumerMetrics(consumerName: "orders");
+
+        metrics.RecordConsumed();
+        metrics.RecordProcessed();
+        metrics.RecordProcessingFailed();
+        metrics.RecordBatchSize(1);
+        metrics.RecordProcessingLatency(TimeSpan.FromMilliseconds(1));
+        metrics.RecordCommitLatency(TimeSpan.FromMilliseconds(1));
+        metrics.RecordCommitFailure();
+        metrics.RecordCommitSuccess();
+        metrics.RecordPartitionPaused("orders", 0);
+        metrics.RecordPartitionResumed("orders", 0);
+        metrics.RecordRetry("orders");
+        metrics.RecordDeadLetter("orders");
+        metrics.RecordRebalance("assigned");
+        metrics.RecordQueueDepth(1);
+        metrics.RecordPoll();
+        metrics.RecordLag("orders", 0, 1);
+        listener.RecordObservableInstruments();
+
+        Assert.NotEmpty(measurements);
+        Assert.All(measurements, measurement => Assert.Equal("orders", measurement.Consumer));
+    }
+
+    [Fact]
     public async Task Consumer_handler_emits_activity_without_message_key_or_value_tags()
     {
         Activity? stopped = null;
@@ -166,13 +278,68 @@ public sealed class ObservabilityTests
         state.Assign(new[] { new TopicPartition("orders", 0) });
         state.RecordLag(new TopicPartition("orders", 0), 10);
 
-        var report = await provider.GetRequiredService<HealthCheckService>().CheckHealthAsync(
-            registration => registration.Name == "kafka_consumers");
+        var result = KafkaConsumerHealthCheck.Evaluate(
+            provider.GetRequiredService<KafkaHealthRegistry>().ConsumerSnapshots,
+            new KafkaHealthCheckOptions { MaximumHealthyLag = 5 });
 
-        Assert.Equal(HealthStatus.Degraded, report.Status);
-        var data = report.Entries["kafka_consumers"].Data;
+        Assert.Equal(HealthStatus.Degraded, result.Status);
+        var data = result.Data;
         Assert.Equal(1, data["orders.assigned_partitions"]);
         Assert.Equal(10L, data["orders.maximum_observed_lag"]);
+    }
+
+    [Fact]
+    public void Consumer_health_is_unhealthy_after_a_registered_worker_stops()
+    {
+        var registry = new KafkaHealthRegistry();
+        var state = registry.GetConsumer("orders");
+        state.MarkStarted();
+        state.MarkPoll();
+        state.MarkStopped();
+
+        var result = KafkaConsumerHealthCheck.Evaluate(
+            registry.ConsumerSnapshots,
+            new KafkaHealthCheckOptions());
+
+        Assert.Equal(HealthStatus.Unhealthy, result.Status);
+        registry.Dispose();
+    }
+
+    [Fact]
+    public async Task Readiness_is_unhealthy_when_active_kafka_probe_fails()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddKafkaHighThroughputHealthChecks(options =>
+        {
+            options.KafkaRequestTimeout = TimeSpan.FromMilliseconds(50);
+            options.ConnectivityCacheDuration = TimeSpan.FromSeconds(1);
+        });
+        await using var provider = services.BuildServiceProvider();
+        var state = provider.GetRequiredService<KafkaHealthRegistry>().GetProducer("orders");
+        state.Configure(new ClientConfig
+        {
+            BootstrapServers = "127.0.0.1:1",
+            SocketTimeoutMs = 50,
+        });
+
+        var report = await provider.GetRequiredService<HealthCheckService>().CheckHealthAsync(
+            registration => registration.Name == "kafka_producers");
+
+        Assert.Equal(HealthStatus.Unhealthy, report.Status);
+    }
+
+    [Fact]
+    public async Task Health_probe_options_reject_non_positive_timeouts()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddKafkaHighThroughputHealthChecks(options =>
+            options.KafkaRequestTimeout = TimeSpan.Zero);
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.Throws<OptionsValidationException>(() =>
+            provider.GetRequiredService<IOptions<KafkaHealthCheckOptions>>().Value);
     }
 
     private static ConsumeResult<string, string> Message(int partition, long offset) => new()

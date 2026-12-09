@@ -13,6 +13,7 @@ internal sealed class OffsetTracker
     // TopicPartition has value-type-like equality (overrides Equals/GetHashCode), so
     // it's a safe and efficient dictionary key without needing a custom comparer.
     private readonly Dictionary<TopicPartition, Offset> _maxOffsets = new();
+    private readonly Dictionary<TopicPartition, LeasedOffset> _leasedOffsets = new();
 
     /// <summary>
     /// Scans the batch once, recording the highest offset per partition. Call
@@ -38,9 +39,31 @@ internal sealed class OffsetTracker
         }
     }
 
+    public void Track<TKey, TValue>(
+        IReadOnlyList<ConsumeResult<TKey, TValue>> batch,
+        IReadOnlyDictionary<ConsumeResult<TKey, TValue>, AssignmentLease> leases)
+    {
+        Track(batch);
+        for (var index = 0; index < batch.Count; index++)
+        {
+            var result = batch[index];
+            var nextOffset = new Offset(result.Offset.Value + 1);
+            if (!_leasedOffsets.TryGetValue(result.TopicPartition, out var current) ||
+                nextOffset.Value > current.Offset.Value)
+            {
+                _leasedOffsets[result.TopicPartition] = new LeasedOffset(nextOffset, leases[result]);
+            }
+        }
+    }
+
     /// <summary>The current per-partition max-offset map. Valid until the next <see cref="Reset"/>.</summary>
     public IReadOnlyDictionary<TopicPartition, Offset> CurrentOffsets => _maxOffsets;
+    public IReadOnlyDictionary<TopicPartition, LeasedOffset> CurrentLeasedOffsets => _leasedOffsets;
 
     /// <summary>Clears tracked state for reuse with the next batch. Reuses the existing dictionary's backing storage.</summary>
-    public void Reset() => _maxOffsets.Clear();
+    public void Reset()
+    {
+        _maxOffsets.Clear();
+        _leasedOffsets.Clear();
+    }
 }

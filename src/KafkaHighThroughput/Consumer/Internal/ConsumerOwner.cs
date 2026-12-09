@@ -19,7 +19,7 @@ namespace KafkaHighThroughput.Consumer.Internal;
 internal sealed class ConsumerOwner<TKey, TValue> : IConsumerOwner<TKey, TValue>
 {
     private readonly IConsumer<TKey, TValue> _consumer;
-    private readonly ChannelWriter<ConsumeResult<TKey, TValue>> _dataWriter;
+    private readonly ChannelWriter<OwnedRecord<TKey, TValue>> _dataWriter;
     private readonly Channel<OwnerCommand> _controlChannel;
     private readonly KafkaConsumerSettings _settings;
     private readonly IConsumerMetrics _metrics;
@@ -29,16 +29,18 @@ internal sealed class ConsumerOwner<TKey, TValue> : IConsumerOwner<TKey, TValue>
 
     // Owner-confined dispatched and acknowledged progress for current assignments.
     private readonly Dictionary<TopicPartition, PartitionProgress> _progress = new();
+    private readonly Dictionary<TopicPartition, AssignmentLease> _assignmentLeases = new();
+    private long _nextAssignmentLease;
 
     // Owner-confined assignments paused for downstream backlog.
     private readonly HashSet<TopicPartition> _pausedPartitions = new();
 
     // Owner-confined records consumed before the data channel had capacity.
-    private readonly Queue<ConsumeResult<TKey, TValue>> _deferredBuffer = new();
+    private readonly Queue<OwnedRecord<TKey, TValue>> _deferredBuffer = new();
 
     public ConsumerOwner(
         KafkaConsumerSettings settings,
-        ChannelWriter<ConsumeResult<TKey, TValue>> dataWriter,
+        ChannelWriter<OwnedRecord<TKey, TValue>> dataWriter,
         IConsumerMetrics metrics,
         ILoggerFactory loggerFactory,
         KafkaConsumerHealthState? healthState = null,
@@ -62,7 +64,14 @@ internal sealed class ConsumerOwner<TKey, TValue> : IConsumerOwner<TKey, TValue>
             FullMode = BoundedChannelFullMode.Wait,
         });
 
-        var builder = new ConsumerBuilder<TKey, TValue>(settings.ConsumerConfig)
+        // Manual ownership applies to low-level consumers as well as hosted mappings.
+        // Copy so the library never mutates caller-owned native configuration.
+        var ownedConfig = new ConsumerConfig(settings.ConsumerConfig.ToDictionary(pair => pair.Key, pair => pair.Value))
+        {
+            EnableAutoCommit = false,
+            EnableAutoOffsetStore = false,
+        };
+        var builder = new ConsumerBuilder<TKey, TValue>(ownedConfig)
             .SetErrorHandler((_, e) =>
             {
                 _logger.LogError("Consumer error: {Reason} (fatal={Fatal})", e.Reason, e.IsFatal);
@@ -71,6 +80,8 @@ internal sealed class ConsumerOwner<TKey, TValue> : IConsumerOwner<TKey, TValue>
             })
             .SetPartitionsAssignedHandler((_, partitions) =>
             {
+                foreach (var partition in partitions)
+                    _assignmentLeases[partition] = new AssignmentLease(++_nextAssignmentLease);
                 _metrics.RecordRebalance("assigned");
                 _healthState?.Assign(partitions);
                 _logger.LogInformation(KafkaLogEvents.PartitionsAssigned, "Partitions assigned: {Partitions}", string.Join(",", partitions));
@@ -191,11 +202,13 @@ internal sealed class ConsumerOwner<TKey, TValue> : IConsumerOwner<TKey, TValue>
             switch (command)
             {
                 case OwnerCommand.Commit commit:
-                    ExecuteCommit(commit.Offsets);
+                    ExecuteLeasedCommit(commit.Offsets);
                     break;
 
                 case OwnerCommand.Acknowledge ack:
-                    if (_progress.TryGetValue(ack.Partition, out var progress))
+                    if (_assignmentLeases.TryGetValue(ack.Partition, out var lease) &&
+                        lease == ack.Lease &&
+                        _progress.TryGetValue(ack.Partition, out var progress))
                         progress.MarkAcknowledged(ack.Offset);
                     TryResumeIfDrained(ack.Partition);
                     break;
@@ -218,6 +231,7 @@ internal sealed class ConsumerOwner<TKey, TValue> : IConsumerOwner<TKey, TValue>
         {
             var tp = partition.TopicPartition;
             _pausedPartitions.Remove(tp);
+            _assignmentLeases.Remove(tp);
             ForgetPartitionObservability(tp);
 
             if (!_progress.TryGetValue(tp, out var progress))
@@ -238,6 +252,7 @@ internal sealed class ConsumerOwner<TKey, TValue> : IConsumerOwner<TKey, TValue>
         foreach (var (tp, progress, contiguousCompleted) in tracked)
         {
             _progress.Remove(tp);
+            _assignmentLeases.Remove(tp);
             var committed = committedPartitions.Contains(tp)
                 ? contiguousCompleted
                 : Offset.Unset;
@@ -259,6 +274,7 @@ internal sealed class ConsumerOwner<TKey, TValue> : IConsumerOwner<TKey, TValue>
             var tp = partition.TopicPartition;
             _pausedPartitions.Remove(tp);
             _progress.Remove(tp);
+            _assignmentLeases.Remove(tp);
             ForgetPartitionObservability(tp);
         }
     }
@@ -286,6 +302,12 @@ internal sealed class ConsumerOwner<TKey, TValue> : IConsumerOwner<TKey, TValue>
         }
         catch (ConsumeException ex)
         {
+            if (ex.Error.IsFatal || ex.Error.Code is ErrorCode.Local_KeyDeserialization or ErrorCode.Local_ValueDeserialization)
+            {
+                // Continuing would let a later record commit past this undecodable event.
+                _logger.LogError(ex, "Consumer cannot safely continue after {Code}: {Reason}", ex.Error.Code, ex.Error.Reason);
+                throw;
+            }
             _logger.LogWarning(ex, "Consume error: {Reason}", ex.Error.Reason);
             return;
         }
@@ -349,6 +371,15 @@ internal sealed class ConsumerOwner<TKey, TValue> : IConsumerOwner<TKey, TValue>
     {
         var tp = result.TopicPartition;
 
+        if (!_assignmentLeases.TryGetValue(tp, out var lease))
+        {
+            // Unit-test/manual dispatch can bypass the native assignment callback.
+            lease = new AssignmentLease(++_nextAssignmentLease);
+            _assignmentLeases[tp] = lease;
+        }
+
+        var ownedRecord = new OwnedRecord<TKey, TValue>(result, lease);
+
         if (!_progress.TryGetValue(tp, out var progress))
         {
             progress = new PartitionProgress();
@@ -357,13 +388,13 @@ internal sealed class ConsumerOwner<TKey, TValue> : IConsumerOwner<TKey, TValue>
 
         // Never await here - TryWrite only. If the data channel is full, the record
         // goes into the small bounded deferred buffer instead of blocking Consume().
-        if (_dataWriter.TryWrite(result))
+        if (_dataWriter.TryWrite(ownedRecord))
         {
             progress.MarkDispatched(result.Offset);
             return;
         }
 
-        _deferredBuffer.Enqueue(result);
+        _deferredBuffer.Enqueue(ownedRecord);
         progress.MarkDispatched(result.Offset);
 
         // The buffer is shared across partitions, so pause every current assignment
@@ -497,6 +528,29 @@ internal sealed class ConsumerOwner<TKey, TValue> : IConsumerOwner<TKey, TValue>
         }
 
         return committedPartitions;
+    }
+
+    private HashSet<TopicPartition> ExecuteLeasedCommit(
+        IReadOnlyDictionary<TopicPartition, LeasedOffset> offsets)
+    {
+        var currentOffsets = new Dictionary<TopicPartition, Offset>(offsets.Count);
+        foreach (var (partition, leasedOffset) in offsets)
+        {
+            if (_assignmentLeases.TryGetValue(partition, out var currentLease) &&
+                currentLease == leasedOffset.Lease)
+            {
+                currentOffsets[partition] = leasedOffset.Offset;
+            }
+            else
+            {
+                _logger.LogDebug(
+                    "Ignored stale offset acknowledgement for {Partition} from assignment lease {Lease}",
+                    partition,
+                    leasedOffset.Lease.Value);
+            }
+        }
+
+        return ExecuteCommit(currentOffsets);
     }
 
     private void MarkCommitted(TopicPartition partition, Offset offset)

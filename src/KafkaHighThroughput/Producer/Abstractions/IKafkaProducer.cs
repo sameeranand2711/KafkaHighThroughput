@@ -16,10 +16,10 @@ public interface IKafkaProducer<TKey, TValue> : IAsyncDisposable
     ValueTask ProduceAsync(string topic, TKey? key, TValue value, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Produces a record through the native delivery-aware path and completes with Kafka's
-    /// delivery result or failure. This bypasses the bounded batching channel and has
-    /// higher per-call overhead than <see cref="ProduceAsync"/>. Concurrent calls are not
-    /// guaranteed to complete in call order.
+    /// Enqueues a record through the same ordered, bounded path as <see cref="ProduceAsync"/>
+    /// and completes with Kafka's delivery result or failure. Cancellation applies while
+    /// waiting for channel acceptance; after acceptance, the task reports the definitive
+    /// delivery outcome. Delivery-aware calls have higher per-record allocation overhead.
     /// </summary>
     Task<Confluent.Kafka.DeliveryResult<TKey, TValue>> ProduceAndWaitForDeliveryAsync(
         string topic, TKey? key, TValue value, CancellationToken cancellationToken = default);

@@ -20,6 +20,12 @@ internal sealed class OwnerCommandOffsetCommitter<TKey, TValue> : IOffsetCommitt
     }
 
     public ValueTask CommitAsync(IReadOnlyDictionary<TopicPartition, Offset> offsets, CancellationToken cancellationToken)
+        => ValueTask.FromException(new InvalidOperationException(
+            "The built-in owner committer requires assignment leases. Use CommitLeasedAsync from the consumer pipeline."));
+
+    internal ValueTask CommitLeasedAsync(
+        IReadOnlyDictionary<TopicPartition, LeasedOffset> offsets,
+        CancellationToken cancellationToken)
     {
         if (offsets.Count == 0) return ValueTask.CompletedTask;
 
@@ -27,7 +33,7 @@ internal sealed class OwnerCommandOffsetCommitter<TKey, TValue> : IOffsetCommitt
         // after this asynchronous handoff. Snapshot here so the owner observes the
         // offsets that belonged to this batch rather than an emptied or subsequently
         // mutated dictionary.
-        var snapshot = new Dictionary<TopicPartition, Offset>(offsets);
+        var snapshot = new Dictionary<TopicPartition, LeasedOffset>(offsets);
         return _owner.SendCommandAsync(new OwnerCommand.Commit { Offsets = snapshot }, cancellationToken);
     }
 }

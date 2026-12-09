@@ -11,6 +11,90 @@ namespace KafkaHighThroughput.Tests;
 
 public sealed class ConsumerCorrectnessTests
 {
+    [Theory]
+    [InlineData(ErrorCode.Local_KeyDeserialization)]
+    [InlineData(ErrorCode.Local_ValueDeserialization)]
+    public async Task Undecodable_records_stop_the_owner_without_committing_past_them(ErrorCode code)
+    {
+        var consumer = ConsumerProxy.Create();
+        consumer.ConsumeHandler = () => throw new ConsumeException(new ConsumeResult<byte[], byte[]>(), new Error(code, "invalid event"));
+        await using var owner = Owner(consumer);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        await Assert.ThrowsAsync<ConsumeException>(() => owner.RunAsync(deadline.Token));
+        Assert.Equal(0, consumer.CommitAttempts);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Offset_commit_waits_for_durable_handler_completion_and_rejects_failed_effects(bool fail)
+    {
+        var effectStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var durableEffect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var owner = new DeadlineOwner(TimeSpan.Zero);
+        var committer = new RecordingCommitter();
+        var retry = new ExponentialBackoffRetryPolicy<string, string>(
+            1, TimeSpan.Zero, NullDeadLetterHandler<string, string>.Instance,
+            new NullMetrics(), NullLogger.Instance);
+        await using var host = Host(Settings(TimeSpan.FromSeconds(2)), owner, committer,
+            new OrderedByPartitionBatchProcessor<string, string>(1, retry));
+        using var cancellation = new CancellationTokenSource();
+        var run = host.RunAsync(async (_, _) =>
+        {
+            effectStarted.SetResult();
+            await durableEffect.Task;
+        }, cancellation.Token);
+
+        await effectStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(0, committer.CommitCount);
+        // Shutdown must also wait for the durable effect before committing.
+        cancellation.Cancel();
+        if (fail)
+        {
+            durableEffect.SetException(new InvalidOperationException("Database commit failed"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => run.WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.Equal(0, committer.CommitCount);
+        }
+        else
+        {
+            durableEffect.SetResult();
+            await run.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.Equal(1, committer.CommitCount);
+        }
+    }
+
+    [Fact]
+    public void Offset_progress_tracks_delivered_records_across_kafka_offset_gaps()
+    {
+        var progress = new PartitionProgress();
+        foreach (var offset in new long[] { 100, 104, 109 })
+            progress.MarkDispatched(new Offset(offset));
+        progress.MarkAcknowledged(new Offset(100));
+        progress.MarkAcknowledged(new Offset(109));
+        Assert.Equal(101, progress.ComputeContiguousCompletedOffset().Value);
+        progress.MarkAcknowledged(new Offset(104));
+        Assert.Equal(110, progress.ComputeContiguousCompletedOffset().Value);
+        // A failed commit must leave the same safe prefix available for retry.
+        Assert.Equal(110, progress.ComputeContiguousCompletedOffset().Value);
+    }
+
+    [Fact]
+    public void Successful_commits_release_progress_and_late_acknowledgements_do_not_restore_it()
+    {
+        var progress = new PartitionProgress();
+        for (var offset = 0; offset < 10_000; offset++)
+        {
+            progress.MarkDispatched(new Offset(offset));
+            progress.MarkAcknowledged(new Offset(offset));
+            progress.CommittedExclusiveUpTo = new Offset(offset + 1);
+            progress.MarkAcknowledged(new Offset(offset));
+            Assert.Equal(0, progress.PendingOffsetCount);
+        }
+        progress.MarkDispatched(new Offset(10_000));
+        Assert.Equal(Offset.Unset, progress.ComputeContiguousCompletedOffset());
+        Assert.Equal(1, progress.PendingOffsetCount);
+    }
+
     [Fact]
     public async Task Host_and_owner_share_one_shutdown_deadline()
     {
@@ -48,6 +132,7 @@ public sealed class ConsumerCorrectnessTests
     public async Task Final_batch_finishing_before_shared_deadline_is_committed()
     {
         var handlerStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseHandler = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var settings = Settings(TimeSpan.FromMilliseconds(400));
         var owner = new DeadlineOwner(TimeSpan.FromMilliseconds(300));
         var committer = new RecordingCommitter();
@@ -57,11 +142,12 @@ public sealed class ConsumerCorrectnessTests
         var runTask = host.RunAsync(async (_, _) =>
         {
             handlerStarted.TrySetResult();
-            await Task.Delay(TimeSpan.FromMilliseconds(220));
+            await releaseHandler.Task;
         }, cancellation.Token);
 
         await handlerStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
         cancellation.Cancel();
+        releaseHandler.TrySetResult();
         await runTask.WaitAsync(TimeSpan.FromSeconds(2));
 
         Assert.Equal(1, committer.CommitCount);
@@ -104,6 +190,42 @@ public sealed class ConsumerCorrectnessTests
     }
 
     [Fact]
+    public async Task Stale_acknowledgement_and_commit_are_ignored_after_reassignment()
+    {
+        var consumer = ConsumerProxy.Create();
+        var owner = Owner(consumer);
+        var partition = new TopicPartition("orders", new Partition(0));
+        owner.Dispatch(Message(partition, 0));
+        var staleLease = Lease(owner, partition);
+
+        owner.HandlePartitionsRevoked(new[] { new TopicPartitionOffset(partition, Offset.Unset) });
+        owner.Dispatch(Message(partition, 0));
+        Assert.NotEqual(staleLease, Lease(owner, partition));
+
+        owner.TryAcknowledge(new OwnerCommand.Acknowledge
+        {
+            Partition = partition,
+            Offset = new Offset(9),
+            Lease = staleLease,
+        });
+        await owner.SendCommandAsync(new OwnerCommand.Commit
+        {
+            Offsets = new Dictionary<TopicPartition, LeasedOffset>
+            {
+                [partition] = new(new Offset(10), staleLease),
+            },
+        }, CancellationToken.None);
+
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await owner.RunAsync(cancellation.Token);
+
+        Assert.Empty(consumer.Committed);
+        Assert.Equal(Offset.Unset, Progress(owner)[partition].ComputeContiguousCompletedOffset());
+        await owner.DisposeAsync();
+    }
+
+    [Fact]
     public async Task Partial_commit_failure_advances_only_successful_partition_progress()
     {
         var first = new TopicPartition("orders", new Partition(0));
@@ -120,10 +242,10 @@ public sealed class ConsumerCorrectnessTests
         await owner.SendCommandAsync(
             new OwnerCommand.Commit
             {
-                Offsets = new Dictionary<TopicPartition, Offset>
+                Offsets = new Dictionary<TopicPartition, LeasedOffset>
                 {
-                    [first] = new Offset(1),
-                    [second] = new Offset(1),
+                    [first] = new(new Offset(1), Lease(owner, first)),
+                    [second] = new(new Offset(1), Lease(owner, second)),
                 },
             },
             CancellationToken.None);
@@ -149,7 +271,10 @@ public sealed class ConsumerCorrectnessTests
         await owner.SendCommandAsync(
             new OwnerCommand.Commit
             {
-                Offsets = new Dictionary<TopicPartition, Offset> { [partition] = new Offset(1) },
+                Offsets = new Dictionary<TopicPartition, LeasedOffset>
+                {
+                    [partition] = new(new Offset(1), Lease(owner, partition)),
+                },
             },
             CancellationToken.None);
         using var cancellation = new CancellationTokenSource();
@@ -164,11 +289,12 @@ public sealed class ConsumerCorrectnessTests
     private static KafkaBatchConsumerHost<string, string> Host(
         KafkaConsumerSettings settings,
         IConsumerOwner<string, string> owner,
-        IOffsetCommitter committer) =>
+        IOffsetCommitter committer,
+        IBatchProcessor<string, string>? processor = null) =>
         new(
             settings,
             new SizeOrLingerBatchAccumulator<string, string>(1, TimeSpan.FromMinutes(1)),
-            new PassThroughProcessor(),
+            processor ?? new PassThroughProcessor(),
             new NullMetrics(),
             NullLoggerFactory.Instance,
             writer =>
@@ -182,7 +308,7 @@ public sealed class ConsumerCorrectnessTests
     private static ConsumerOwner<string, string> Owner(ConsumerProxy consumer) =>
         new(
             Settings(TimeSpan.FromMilliseconds(100)),
-            Channel.CreateUnbounded<ConsumeResult<string, string>>().Writer,
+            Channel.CreateUnbounded<OwnedRecord<string, string>>().Writer,
             new NullMetrics(),
             NullLoggerFactory.Instance,
             consumerFactory: _ => consumer.Consumer);
@@ -212,7 +338,15 @@ public sealed class ConsumerCorrectnessTests
     {
         Partition = partition,
         Offset = new Offset(offset),
+        Lease = new AssignmentLease(1),
     };
+
+    private static AssignmentLease Lease(
+        ConsumerOwner<string, string> owner,
+        TopicPartition partition) =>
+        ((Dictionary<TopicPartition, AssignmentLease>)typeof(ConsumerOwner<string, string>)
+            .GetField("_assignmentLeases", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(owner)!)[partition];
 
     private static Dictionary<TopicPartition, PartitionProgress> Progress(ConsumerOwner<string, string> owner) =>
         (Dictionary<TopicPartition, PartitionProgress>)typeof(ConsumerOwner<string, string>)
@@ -222,11 +356,11 @@ public sealed class ConsumerCorrectnessTests
     private sealed class DeadlineOwner : IConsumerOwner<string, string>
     {
         private readonly TimeSpan _ownerShutdownWork;
-        private ChannelWriter<ConsumeResult<string, string>>? _writer;
+        private ChannelWriter<OwnedRecord<string, string>>? _writer;
 
         public DeadlineOwner(TimeSpan ownerShutdownWork) => _ownerShutdownWork = ownerShutdownWork;
 
-        public void SetWriter(ChannelWriter<ConsumeResult<string, string>> writer) => _writer = writer;
+        public void SetWriter(ChannelWriter<OwnedRecord<string, string>> writer) => _writer = writer;
 
         public async Task RunAsync(
             CancellationToken cancellationToken,
@@ -234,7 +368,9 @@ public sealed class ConsumerCorrectnessTests
             ShutdownDeadline? shutdownDeadline = null)
         {
             Assert.NotNull(_writer);
-            Assert.True(_writer.TryWrite(Message(new TopicPartition("orders", new Partition(0)), 0)));
+            Assert.True(_writer.TryWrite(new OwnedRecord<string, string>(
+                Message(new TopicPartition("orders", new Partition(0)), 0),
+                new AssignmentLease(1))));
             try
             {
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
@@ -308,6 +444,7 @@ public sealed class ConsumerCorrectnessTests
 
         public IConsumer<string, string> Consumer { get; private set; } = null!;
         public Action<IReadOnlyList<TopicPartitionOffset>>? CommitHandler { get; set; }
+        public Func<ConsumeResult<string, string>?>? ConsumeHandler { get; set; }
         public List<TopicPartitionOffset> Committed { get; } = new();
         public int CommitAttempts => Volatile.Read(ref _commitAttempts);
 
@@ -334,7 +471,7 @@ public sealed class ConsumerCorrectnessTests
                 case nameof(IConsumer<string, string>.Commit):
                     return new List<TopicPartitionOffset>();
                 case nameof(IConsumer<string, string>.Consume):
-                    return null;
+                    return ConsumeHandler?.Invoke();
                 case "get_Assignment":
                     return Array.Empty<TopicPartition>();
                 case "get_Subscription":

@@ -7,9 +7,9 @@
 
     <!-- NuGet packaging metadata -->
     <PackageId>KafkaHighThroughput</PackageId>
-    <Version>1.0.0-preview.1</Version>
+    <Version>1.0.0-preview.2</Version>
     <Authors>Sameer Anand</Authors>
-    <Description>Production-grade, high-throughput Kafka producer and consumer framework built on Confluent.Kafka. Producer: sharded/pooled dispatch with bounded-channel backpressure and multi-cluster named-producer support. Consumer: decoupled poll/process pipeline with pluggable batching, retry, dead-letter, and metrics strategies, plus first-class ASP.NET Core / generic-host background-worker integration for running multiple independently-configured consumers per process.</Description>
+    <Description>High-throughput Kafka producer and consumer framework built on Confluent.Kafka. Producer: ordered bounded-channel dispatch with backpressure and multi-cluster named-producer support. Consumer: decoupled poll/process pipeline with pluggable batching, retry, dead-letter, and metrics strategies, plus ASP.NET Core and generic-host background-worker integration.</Description>
     <PackageTags>kafka;confluent;producer;consumer;high-throughput;streaming;background-service</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -30,6 +30,7 @@
 
   <ItemGroup>
     <PackageReference Include="Confluent.Kafka" Version="2.15.0" />
+    <PackageReference Include="System.Text.Json" Version="8.0.6" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
@@ -38,18 +39,12 @@
     <!-- Needed by the Hosting namespace: IConfiguration.GetSection, services.Configure<T> -->
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="8.0.0" />
-    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" Version="5.6.0">
-      <PrivateAssets>all</PrivateAssets>
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-    </PackageReference>
   </ItemGroup>
 
   <ItemGroup>
     <Compile Remove="Examples\**\*.cs" />
     <None Include="..\..\README.md" Pack="true" PackagePath="\" Link="README.md" />
     <None Include="..\..\LICENSE" Pack="true" PackagePath="\" Link="LICENSE" />
-    <AdditionalFiles Include="PublicAPI.Shipped.txt" />
-    <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
     <InternalsVisibleTo Include="KafkaHighThroughput.Tests" />
     <InternalsVisibleTo Include="KafkaHighThroughput.IntegrationTests" />
     <InternalsVisibleTo Include="KafkaHighThroughput.Benchmarks" />

@@ -16,7 +16,7 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - name: Restore
-        run: dotnet restore KafkaHighThroughput.sln
+        run: dotnet restore KafkaHighThroughput.sln -p:NuGetAudit=true -p:NuGetAuditMode=all -p:TreatWarningsAsErrors=true
       - name: Build with warnings as errors
         run: dotnet build KafkaHighThroughput.sln --configuration Release --no-restore -p:TreatWarningsAsErrors=true -p:ContinuousIntegrationBuild=true
       - name: Run unit tests and show integration skips
@@ -31,14 +31,71 @@ jobs:
   kafka-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      matrix:
+        framework: [v8.0, v10.0]
     env:
       KAFKA_INTEGRATION_TESTS: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: |
+            8.0.x
+            10.0.x
       - name: Restore
-        run: dotnet restore tests/KafkaHighThroughput.IntegrationTests/KafkaHighThroughput.IntegrationTests.csproj
-      - name: Run required Docker-backed Kafka tests
-        run: dotnet test tests/KafkaHighThroughput.IntegrationTests/KafkaHighThroughput.IntegrationTests.csproj --configuration Release --no-restore -p:TreatWarningsAsErrors=true -p:ContinuousIntegrationBuild=true --logger "console;verbosity=normal"
+        run: dotnet restore tests/KafkaHighThroughput.IntegrationTests/KafkaHighThroughput.IntegrationTests.csproj -p:NuGetAudit=true -p:NuGetAuditMode=all -p:TreatWarningsAsErrors=true
+      - name: Run required Docker-backed Kafka tests against the release package
+        shell: pwsh
+        run: |
+          $Framework = '${{ matrix.framework }}'
+          $ErrorActionPreference = 'Stop'
+          if ($env:KAFKA_INTEGRATION_TESTS -ne '1') {
+              throw 'Set KAFKA_INTEGRATION_TESTS=1 on a Docker-enabled host; package validation must execute the Kafka tests.'
+          }
+          $root = (Get-Location).Path
+          $run = Join-Path $root ("artifacts/package-verification/" + [Guid]::NewGuid().ToString('N'))
+          $packages = Join-Path $run 'packages'
+          $cache = Join-Path $run 'cache'
+          New-Item -ItemType Directory -Force -Path $packages | Out-Null
+          $library = Join-Path $root 'src/KafkaHighThroughput/KafkaHighThroughput.csproj'
+          dotnet pack $library -c Release --no-restore -p:TreatWarningsAsErrors=true -p:ContinuousIntegrationBuild=true --output $packages
+          if ($LASTEXITCODE) { throw 'Release package build failed.' }
+
+          # Compile the existing real-Kafka regressions against the package, with no project reference
+          # and a fresh cache so a previous package carrying the same preview version cannot be used.
+          [xml]$tests = Get-Content -LiteralPath (Join-Path $root 'tests/KafkaHighThroughput.IntegrationTests/KafkaHighThroughput.IntegrationTests.csproj') -Raw
+          foreach ($reference in @($tests.SelectNodes('//ProjectReference'))) {
+              $reference.ParentNode.RemoveChild($reference) | Out-Null
+          }
+          $properties = $tests.Project.PropertyGroup
+          foreach ($property in @{
+              AssemblyName = 'KafkaHighThroughput.IntegrationTests'
+              EnableDefaultCompileItems = 'false'
+              RestorePackagesPath = $cache
+          }.GetEnumerator()) {
+              $node = $tests.CreateElement($property.Key)
+              $node.InnerText = $property.Value
+              $properties.AppendChild($node) | Out-Null
+          }
+          $items = $tests.CreateElement('ItemGroup')
+          $reference = $tests.CreateElement('PackageReference')
+          $reference.SetAttribute('Include', 'KafkaHighThroughput')
+          [xml]$metadata = Get-Content -LiteralPath $library -Raw
+          $reference.SetAttribute('Version', $metadata.Project.PropertyGroup[0].Version)
+          $items.AppendChild($reference) | Out-Null
+          $compile = $tests.CreateElement('Compile')
+          $compile.SetAttribute('Include', (Join-Path $root 'tests/KafkaHighThroughput.IntegrationTests/*.cs'))
+          $items.AppendChild($compile) | Out-Null
+          $tests.Project.AppendChild($items) | Out-Null
+          $project = Join-Path $run 'PackageVerification.csproj'
+          $tests.Save($project)
+          [xml]$sources = '<configuration><packageSources><clear/><add key="candidate" value=""/><add key="nuget.org" value="https://api.nuget.org/v3/index.json"/></packageSources></configuration>'
+          $sources.configuration.packageSources.add[0].SetAttribute('value', $packages)
+          $config = Join-Path $run 'NuGet.Config'
+          $sources.Save($config)
+          dotnet restore $project --configfile $config -p:NuGetAudit=true -p:NuGetAuditMode=all -p:TreatWarningsAsErrors=true
+          if ($LASTEXITCODE) { throw 'Restoring the release package in isolation failed.' }
+          dotnet test $project -c Release --no-restore -p:TreatWarningsAsErrors=true --logger 'trx;LogFileName=package-verification.trx' -- "RunConfiguration.TargetFrameworkVersion=.NETCoreApp,Version=$Framework"
+          if ($LASTEXITCODE) { throw 'Package Kafka regression tests failed.' }
+          Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $packages "KafkaHighThroughput.$($metadata.Project.PropertyGroup[0].Version).nupkg")

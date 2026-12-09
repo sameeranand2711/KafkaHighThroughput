@@ -15,7 +15,7 @@ internal abstract class OwnerCommand
     /// </summary>
     public sealed class Commit : OwnerCommand
     {
-        public required IReadOnlyDictionary<TopicPartition, Offset> Offsets { get; init; }
+        public required IReadOnlyDictionary<TopicPartition, LeasedOffset> Offsets { get; init; }
     }
 
     /// <summary>
@@ -25,5 +25,6 @@ internal abstract class OwnerCommand
     {
         public required TopicPartition Partition { get; init; }
         public required Offset Offset { get; init; }
+        public required AssignmentLease Lease { get; init; }
     }
 }

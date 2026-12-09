@@ -1,12 +1,48 @@
 using Confluent.Kafka;
 using KafkaHighThroughput.Consumer.Abstractions;
+using KafkaHighThroughput.Consumer.Configuration;
 using KafkaHighThroughput.Hosting.Configuration;
 using KafkaHighThroughput.Hosting.Internal;
+using KafkaHighThroughput.Producer.Configuration;
 
 namespace KafkaHighThroughput.Tests;
 
 public sealed class OptionsTests
 {
+    [Theory]
+    [InlineData("999")]
+    [InlineData("-1")]
+    public void Undefined_poison_behavior_cannot_enable_implicit_discard(string value)
+    {
+        var options = ValidConsumer();
+        options.PoisonMessageBehavior = value;
+        Assert.Throws<InvalidOperationException>(() => KafkaConsumerOptionsMapper.ToSettings(options));
+    }
+
+    [Fact]
+    public void Default_queue_sizes_bound_large_payload_retention()
+    {
+        var consumerOptions = new KafkaConsumerWorkerOptions();
+        var producerOptions = new KafkaProducerClientOptions();
+        var consumerSettings = new KafkaConsumerSettings
+        {
+            ConsumerConfig = new ConsumerConfig(),
+            Topics = Array.Empty<string>(),
+        };
+        var producerSettings = new KafkaProducerSettings
+        {
+            ProducerConfig = new ProducerConfig(),
+        };
+
+        Assert.Equal(512, consumerOptions.ChannelCapacity);
+        Assert.Equal(100, consumerOptions.BatchMaxSize);
+        Assert.Equal(256, producerOptions.ChannelCapacity);
+        Assert.Equal(512, consumerSettings.ChannelCapacity);
+        Assert.Equal(100, consumerSettings.BatchMaxSize);
+        Assert.Equal(64, consumerSettings.DeferredBufferCapacity);
+        Assert.Equal(256, producerSettings.ChannelCapacity);
+    }
+
     [Fact]
     public void Consumer_options_map_all_pipeline_and_kafka_values()
     {
@@ -23,6 +59,7 @@ public sealed class OptionsTests
 
         Assert.Equal(AutoOffsetReset.Latest, mapped.Settings.ConsumerConfig.AutoOffsetReset);
         Assert.False(mapped.Settings.ConsumerConfig.EnableAutoCommit);
+        Assert.False(mapped.Settings.ConsumerConfig.EnableAutoOffsetStore);
         Assert.Equal(BatchProcessingMode.OrderedByPartition, mapped.ProcessingMode);
         Assert.Equal(PoisonMessageBehavior.ContinueAfterDeadLetter, mapped.PoisonMessageBehavior);
         Assert.Equal(PartitionAssignmentStrategy.RoundRobin, mapped.Settings.ConsumerConfig.PartitionAssignmentStrategy);
@@ -126,6 +163,69 @@ public sealed class OptionsTests
 
         Assert.False(mapped.ProducerConfig.EnableIdempotence);
         Assert.Equal(Acks.Leader, mapped.ProducerConfig.Acks);
+    }
+
+    [Fact]
+    public void Consumer_mapper_preserves_security_properties_and_rejects_owned_overrides()
+    {
+        var options = ValidConsumer();
+        options.ClientProperties["security.protocol"] = "SaslSsl";
+        options.ClientProperties["sasl.mechanism"] = "PLAIN";
+        options.ClientProperties["sasl.username"] = "service-account";
+
+        var mapped = KafkaConsumerOptionsMapper.ToSettings(options);
+
+        Assert.Equal(SecurityProtocol.SaslSsl, mapped.Settings.ConsumerConfig.SecurityProtocol);
+        Assert.Equal(SaslMechanism.Plain, mapped.Settings.ConsumerConfig.SaslMechanism);
+        Assert.Equal("service-account", mapped.Settings.ConsumerConfig.SaslUsername);
+
+        options.ClientProperties["enable.auto.commit"] = "true";
+        Assert.Throws<InvalidOperationException>(() => KafkaConsumerOptionsMapper.ToSettings(options));
+    }
+
+    [Fact]
+    public void Producer_mapper_preserves_security_properties_and_rejects_owned_overrides()
+    {
+        var options = ValidProducer();
+        options.ClientProperties["security.protocol"] = "SaslSsl";
+        options.ClientProperties["sasl.mechanism"] = "SCRAM-SHA-256";
+
+        var mapped = KafkaProducerOptionsMapper.ToSettings(options);
+
+        Assert.Equal(SecurityProtocol.SaslSsl, mapped.ProducerConfig.SecurityProtocol);
+        Assert.Equal(SaslMechanism.ScramSha256, mapped.ProducerConfig.SaslMechanism);
+
+        options.ClientProperties["enable.idempotence"] = "false";
+        Assert.Throws<InvalidOperationException>(() => KafkaProducerOptionsMapper.ToSettings(options));
+    }
+
+    [Fact]
+    public void Mapping_does_not_mutate_bound_native_property_dictionaries()
+    {
+        var consumer = ValidConsumer();
+        consumer.ClientProperties["security.protocol"] = "Ssl";
+        var producer = ValidProducer();
+        producer.ClientProperties["security.protocol"] = "Ssl";
+
+        _ = KafkaConsumerOptionsMapper.ToSettings(consumer);
+        _ = KafkaConsumerOptionsMapper.ToSettings(consumer);
+        _ = KafkaProducerOptionsMapper.ToSettings(producer);
+        _ = KafkaProducerOptionsMapper.ToSettings(producer);
+
+        Assert.Equal(new[] { "security.protocol" }, consumer.ClientProperties.Keys);
+        Assert.Equal(new[] { "security.protocol" }, producer.ClientProperties.Keys);
+    }
+
+    [Fact]
+    public void Producer_mapper_rejects_unsafe_sharding()
+    {
+        var options = ValidProducer();
+        options.EnableSharding = true;
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            KafkaProducerOptionsMapper.ToSettings(options));
+
+        Assert.Contains("cannot preserve Kafka partition ordering", error.Message);
     }
 
     [Theory]

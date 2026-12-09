@@ -30,6 +30,14 @@ msbuild.log
 msbuild.err
 msbuild.wrn
 
+# Local verification outputs
+**/TestResults/
+artifacts/
+
+# Documentation and local engineering tools live outside this repository.
+/docs/
+/eng/
+
 # Visual Studio 2015
 .vs/
 

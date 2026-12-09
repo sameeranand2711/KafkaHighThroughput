@@ -24,7 +24,7 @@ internal sealed class KafkaConsumerWorkerFactory
         _lagMonitor = lagMonitors.SingleOrDefault();
     }
 
-    public IKafkaBatchConsumer<TKey, TValue> Create<TKey, TValue>(
+    public KafkaBatchConsumerHost<TKey, TValue> Create<TKey, TValue>(
         KafkaConsumerWorkerConfiguration configuration,
         string consumerName = "default",
         IDeadLetterHandler<TKey, TValue>? deadLetterHandler = null,
@@ -34,6 +34,14 @@ internal sealed class KafkaConsumerWorkerFactory
     {
         var settings = configuration.Settings;
         var metrics = new DiagnosticsConsumerMetrics(consumerName: consumerName);
+
+        if (configuration.PoisonMessageBehavior == PoisonMessageBehavior.ContinueAfterDeadLetter &&
+            deadLetterHandler is null)
+        {
+            throw new InvalidOperationException(
+                $"Consumer '{consumerName}' uses ContinueAfterDeadLetter but no " +
+                $"{nameof(IDeadLetterHandler<TKey, TValue>)} is registered.");
+        }
 
         var effectiveDeadLetterHandler = deadLetterHandler ?? NullDeadLetterHandler<TKey, TValue>.Instance;
 

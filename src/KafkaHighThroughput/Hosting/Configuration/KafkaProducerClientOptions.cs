@@ -15,6 +15,13 @@ public sealed class KafkaProducerClientOptions
 
     public string BootstrapServers { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Additional native librdkafka producer properties, including SASL and TLS settings.
+    /// Properties whose behavior is owned by the library cannot be overridden.
+    /// </summary>
+    public Dictionary<string, string> ClientProperties { get; set; } =
+        new(StringComparer.OrdinalIgnoreCase);
+
     public int LingerMs { get; set; } = 10;
     public int BatchSize { get; set; } = 1_000_000;
 
@@ -28,8 +35,16 @@ public sealed class KafkaProducerClientOptions
     public int QueueBufferingMaxMessages { get; set; } = 100_000;
     public int QueueBufferingMaxKbytes { get; set; } = 262_144; // 256 MB
 
-    public int ChannelCapacity { get; set; } = 10_000;
+    /// <summary>
+    /// Managed queue capacity. Size it against maximum payload bytes as well as message count.
+    /// </summary>
+    public int ChannelCapacity { get; set; } = 256;
+    /// <summary>
+    /// Reserved for compatibility. Enabling sharding is rejected because it cannot preserve
+    /// Kafka partition ordering across native producer handles.
+    /// </summary>
     public bool EnableSharding { get; set; } = false;
+    /// <summary>Reserved for compatibility; sharding is not supported.</summary>
     public int ShardCount { get; set; } = 2;
     public bool EnableMetrics { get; set; } = true;
 }

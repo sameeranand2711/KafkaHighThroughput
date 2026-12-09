@@ -27,6 +27,8 @@ internal sealed class TransactionalBatchExecutor<TInputKey, TInputValue, TOutput
         bool abortOnCancellation,
         TimeSpan? handlerTimeout = null)
     {
+        if (!Enum.IsDefined(poisonBehavior))
+            throw new ArgumentOutOfRangeException(nameof(poisonBehavior), "An explicit supported poison-message behavior is required.");
         _session = session;
         _transactionTimeout = transactionTimeout;
         _retryMaxAttempts = retryMaxAttempts;

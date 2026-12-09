@@ -23,7 +23,7 @@ public sealed class ShutdownAndLifecycleTests
         await using var host = Host(
             writer => new DelegateOwner(writer, async (owner, cancellationToken) =>
             {
-                Assert.True(owner.Writer.TryWrite(Message()));
+                Assert.True(owner.Writer.TryWrite(OwnedMessage()));
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             }),
             committer);
@@ -55,7 +55,7 @@ public sealed class ShutdownAndLifecycleTests
         await using var host = Host(
             writer => new DelegateOwner(writer, async (owner, cancellationToken) =>
             {
-                Assert.True(owner.Writer.TryWrite(Message()));
+                Assert.True(owner.Writer.TryWrite(OwnedMessage()));
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             }),
             committer);
@@ -118,7 +118,7 @@ public sealed class ShutdownAndLifecycleTests
         await using var host = Host(
             writer => new DelegateOwner(writer, (owner, _) =>
             {
-                Assert.True(owner.Writer.TryWrite(Message()));
+                Assert.True(owner.Writer.TryWrite(OwnedMessage()));
                 return Task.CompletedTask;
             }),
             new RecordingCommitter(),
@@ -142,6 +142,43 @@ public sealed class ShutdownAndLifecycleTests
         Assert.True(handlerStarted.Task.IsCompleted);
         await handlerCancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.InRange(stopwatch.Elapsed, TimeSpan.FromMilliseconds(75), TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
+    public async Task Bounded_shutdown_defers_owned_resource_disposal_until_ignored_handler_finishes()
+    {
+        var handlerStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseHandler = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var metrics = new DisposableMetrics();
+        var settings = ConsumerSettings(
+            shutdownDrainTimeout: TimeSpan.FromMilliseconds(50),
+            shutdownMode: ConsumerShutdownMode.Bounded);
+        var host = new KafkaBatchConsumerHost<string, string>(
+            settings,
+            new SizeOrLingerBatchAccumulator<string, string>(1, TimeSpan.Zero),
+            new PassThroughProcessor(),
+            metrics,
+            NullLoggerFactory.Instance,
+            writer => new DelegateOwner(writer, (owner, _) =>
+            {
+                Assert.True(owner.Writer.TryWrite(OwnedMessage()));
+                return Task.CompletedTask;
+            }),
+            new RecordingCommitter());
+
+        var runTask = host.RunAsync(async (_, _) =>
+        {
+            handlerStarted.TrySetResult();
+            await releaseHandler.Task;
+        }, CancellationToken.None);
+        await handlerStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await runTask.WaitAsync(TimeSpan.FromSeconds(2));
+        await host.DisposeAsync();
+
+        Assert.Equal(0, metrics.DisposeCount);
+        releaseHandler.TrySetResult();
+        await metrics.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(1, metrics.DisposeCount);
     }
 
     [Fact]
@@ -181,7 +218,7 @@ public sealed class ShutdownAndLifecycleTests
         var settings = ConsumerSettings(
             shutdownDrainTimeout: TimeSpan.FromMilliseconds(75),
             shutdownMode: ConsumerShutdownMode.Graceful);
-        var channel = Channel.CreateUnbounded<ConsumeResult<string, string>>();
+        var channel = Channel.CreateUnbounded<OwnedRecord<string, string>>();
         var owner = new ConsumerOwner<string, string>(
             settings,
             channel.Writer,
@@ -211,7 +248,7 @@ public sealed class ShutdownAndLifecycleTests
         var settings = ConsumerSettings(
             shutdownDrainTimeout: TimeSpan.FromMilliseconds(75),
             shutdownMode: ConsumerShutdownMode.Bounded);
-        var channel = Channel.CreateUnbounded<ConsumeResult<string, string>>();
+        var channel = Channel.CreateUnbounded<OwnedRecord<string, string>>();
         var owner = new ConsumerOwner<string, string>(
             settings,
             channel.Writer,
@@ -234,7 +271,7 @@ public sealed class ShutdownAndLifecycleTests
     {
         using var closeRelease = new ManualResetEventSlim(initialState: true);
         var consumer = ConsumerProxy.Create(closeRelease);
-        var channel = Channel.CreateUnbounded<ConsumeResult<string, string>>();
+        var channel = Channel.CreateUnbounded<OwnedRecord<string, string>>();
         var owner = new ConsumerOwner<string, string>(
             ConsumerSettings(),
             channel.Writer,
@@ -243,12 +280,13 @@ public sealed class ShutdownAndLifecycleTests
             consumerFactory: _ => consumer.Consumer);
         var committer = new OwnerCommandOffsetCommitter<string, string>(owner);
         var partition = new TopicPartition("release-blocker-test", new Partition(0));
-        var mutableOffsets = new Dictionary<TopicPartition, Offset>
+        owner.Dispatch(Message());
+        var mutableOffsets = new Dictionary<TopicPartition, LeasedOffset>
         {
-            [partition] = new Offset(42),
+            [partition] = new(new Offset(42), new AssignmentLease(1)),
         };
 
-        await committer.CommitAsync(mutableOffsets, CancellationToken.None);
+        await committer.CommitLeasedAsync(mutableOffsets, CancellationToken.None);
         mutableOffsets.Clear();
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
@@ -297,7 +335,7 @@ public sealed class ShutdownAndLifecycleTests
     }
 
     [Fact]
-    public void Null_key_round_robin_remains_in_range_after_counter_overflow()
+    public void Producer_handle_pool_rejects_unsafe_sharding()
     {
         var settings = new KafkaProducerSettings
         {
@@ -306,19 +344,13 @@ public sealed class ShutdownAndLifecycleTests
             ShardCount = 3,
         };
 
-        using var pool = new ProducerHandlePool<string, string>(
-            settings,
-            _ => { },
-            NullLoggerFactory.Instance);
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            new ProducerHandlePool<string, string>(
+                settings,
+                _ => { },
+                NullLoggerFactory.Instance));
 
-        var counter = typeof(ProducerHandlePool<string, string>).GetField(
-            "_roundRobinCounter",
-            BindingFlags.Instance | BindingFlags.NonPublic)!;
-        counter.SetValue(pool, int.MaxValue);
-
-        var rented = pool.Rent(null);
-
-        Assert.Contains(rented, pool.All);
+        Assert.Contains("cannot preserve Kafka partition ordering", error.Message);
     }
 
     private static KafkaConsumerSettings ConsumerSettings(
@@ -339,7 +371,7 @@ public sealed class ShutdownAndLifecycleTests
     };
 
     private static KafkaBatchConsumerHost<string, string> Host(
-        Func<ChannelWriter<ConsumeResult<string, string>>, IConsumerOwner<string, string>> ownerFactory,
+        Func<ChannelWriter<OwnedRecord<string, string>>, IConsumerOwner<string, string>> ownerFactory,
         IOffsetCommitter committer,
         KafkaConsumerSettings? settings = null) =>
         new(
@@ -359,13 +391,16 @@ public sealed class ShutdownAndLifecycleTests
         Message = new Message<string, string> { Key = "key", Value = "value" },
     };
 
+    private static OwnedRecord<string, string> OwnedMessage() =>
+        new(Message(), new AssignmentLease(1));
+
     private sealed class FaultingOwner : IConsumerOwner<string, string>
     {
-        private readonly ChannelWriter<ConsumeResult<string, string>> _writer;
+        private readonly ChannelWriter<OwnedRecord<string, string>> _writer;
         private readonly Exception _failure;
 
         public FaultingOwner(
-            ChannelWriter<ConsumeResult<string, string>> writer,
+            ChannelWriter<OwnedRecord<string, string>> writer,
             Exception failure)
         {
             _writer = writer;
@@ -380,7 +415,7 @@ public sealed class ShutdownAndLifecycleTests
             ShutdownDeadline? shutdownDeadline = null)
         {
             StartedOnThreadPool = Thread.CurrentThread.IsThreadPoolThread;
-            Assert.True(_writer.TryWrite(Message()));
+            Assert.True(_writer.TryWrite(OwnedMessage()));
             return Task.FromException(_failure);
         }
 
@@ -394,14 +429,14 @@ public sealed class ShutdownAndLifecycleTests
         private readonly Func<DelegateOwner, CancellationToken, Task> _run;
 
         public DelegateOwner(
-            ChannelWriter<ConsumeResult<string, string>> writer,
+            ChannelWriter<OwnedRecord<string, string>> writer,
             Func<DelegateOwner, CancellationToken, Task> run)
         {
             Writer = writer;
             _run = run;
         }
 
-        public ChannelWriter<ConsumeResult<string, string>> Writer { get; }
+        public ChannelWriter<OwnedRecord<string, string>> Writer { get; }
 
         public async Task RunAsync(
             CancellationToken cancellationToken,

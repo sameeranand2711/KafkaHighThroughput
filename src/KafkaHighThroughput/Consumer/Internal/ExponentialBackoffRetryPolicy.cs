@@ -36,6 +36,8 @@ internal sealed class ExponentialBackoffRetryPolicy<TKey, TValue> : IRetryPolicy
         PoisonMessageBehavior poisonMessageBehavior = PoisonMessageBehavior.StopConsumer,
         TimeSpan? handlerTimeout = null)
     {
+        if (!Enum.IsDefined(poisonMessageBehavior))
+            throw new ArgumentOutOfRangeException(nameof(poisonMessageBehavior), "An explicit supported poison-message behavior is required.");
         if (maxAttempts < 1)
             throw new ArgumentOutOfRangeException(nameof(maxAttempts), maxAttempts,
                 "Must be at least 1 - with 0, the attempt loop would never execute, leaving no exception " +
@@ -134,7 +136,9 @@ internal sealed class ExponentialBackoffRetryPolicy<TKey, TValue> : IRetryPolicy
 
         try
         {
-            await handler(message, timeoutCts.Token).WaitAsync(timeoutCts.Token);
+            // Cancellation is cooperative. Await the handler itself so a handler that
+            // ignores cancellation cannot overlap with a retry or outlive its DI scope.
+            await handler(message, timeoutCts.Token);
         }
         catch (OperationCanceledException exception)
             when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)

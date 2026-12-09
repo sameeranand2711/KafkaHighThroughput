@@ -2,7 +2,7 @@ using Confluent.Kafka;
 
 namespace KafkaHighThroughput.Producer.Abstractions;
 
-/// <summary>Receives asynchronous delivery failures from the enqueue-only producer path.</summary>
+/// <summary>Receives asynchronous broker and local delivery failures for accepted records.</summary>
 /// <remarks>
 /// The sink is held by a singleton producer client and invoked from a background dispatcher;
 /// implementations must be thread-safe and should be registered as singletons.
@@ -12,8 +12,8 @@ namespace KafkaHighThroughput.Producer.Abstractions;
 public interface IProducerDeliveryFailureSink<TKey, TValue>
 {
     /// <summary>
-    /// Handles one failed broker delivery away from librdkafka's callback thread. Implementations
-    /// should still complete promptly and honor <paramref name="cancellationToken"/>.
+    /// Handles one failed accepted record away from librdkafka's callback thread. Implementations
+    /// should complete promptly and honor <paramref name="cancellationToken"/>.
     /// </summary>
     ValueTask HandleAsync(
         ProducerDeliveryFailure<TKey, TValue> failure,

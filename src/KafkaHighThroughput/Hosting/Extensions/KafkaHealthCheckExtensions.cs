@@ -23,10 +23,18 @@ public static class KafkaHealthCheckExtensions
         services.TryAddSingleton<KafkaHealthRegistry>();
         services.TryAddSingleton<KafkaProducerHealthCheck>();
         services.TryAddSingleton<KafkaConsumerHealthCheck>();
+        var optionsBuilder = services.AddOptions<KafkaHealthCheckOptions>();
         if (configure is not null)
-            services.Configure(configure);
-        else
-            services.AddOptions<KafkaHealthCheckOptions>();
+            optionsBuilder.Configure(configure);
+        optionsBuilder
+            .Validate(static options => options.KafkaRequestTimeout > TimeSpan.Zero,
+                "KafkaRequestTimeout must be greater than zero.")
+            .Validate(static options => options.ConnectivityCacheDuration >= TimeSpan.Zero,
+                "ConnectivityCacheDuration must not be negative.")
+            .Validate(static options => options.MaximumPollAge > TimeSpan.Zero,
+                "MaximumPollAge must be greater than zero.")
+            .Validate(static options => options.MaximumHealthyLag is null or >= 0,
+                "MaximumHealthyLag must not be negative.");
 
         services.Configure<HealthCheckServiceOptions>(options =>
         {
@@ -66,6 +74,7 @@ public static class KafkaHealthCheckExtensions
             registrationName,
             provider => new KafkaNamedProducerHealthCheck(
                 provider.GetRequiredService<KafkaHealthRegistry>(),
+                provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<KafkaHealthCheckOptions>>(),
                 producerName),
             new[] { "kafka", "ready", "producer" }));
         return services;

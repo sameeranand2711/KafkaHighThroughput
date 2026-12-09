@@ -23,6 +23,10 @@ public interface IKafkaTopicConsumer<TKey, TValue>
     /// <summary>
     /// Handles one consumed record. The worker applies configured concurrency, retries,
     /// poison behavior, and cancellation around this method.
+    /// Successful completion permits offset acknowledgement. Await the durable commit of
+    /// business effects (and inbox/outbox changes) before returning; propagate failures.
+    /// Do not return after merely scheduling work. Effects may replay after a crash or
+    /// rebalance, so use durable idempotency. Kafka transactions do not enlist a database.
     /// </summary>
     Task HandleAsync(ConsumeResult<TKey, TValue> message, CancellationToken cancellationToken);
 }
