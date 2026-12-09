@@ -21,7 +21,7 @@ internal sealed class DatabaseKafkaProducerConfigProvider : IKafkaProducerConfig
 
     public async Task<KafkaProducerSettings> GetSettingsAsync(string producerName, CancellationToken cancellationToken)
     {
-        using var scope = _scopeFactory.CreateScope();
+        await using var scope = _scopeFactory.CreateAsyncScope();
         var repository = scope.ServiceProvider.GetRequiredService<IKafkaProducerConfigRepository>();
 
         var options = await repository.GetByNameAsync(producerName, cancellationToken)

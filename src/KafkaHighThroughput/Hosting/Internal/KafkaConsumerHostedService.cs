@@ -34,24 +34,26 @@ internal sealed class KafkaConsumerHostedService<TConsumer, TKey, TValue> : Back
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // This scope owns worker services and is the parent of optional per-message scopes.
-        using var scope = _rootServiceProvider.CreateScope();
-
-        var topicConsumer = scope.ServiceProvider.GetRequiredService<TConsumer>();
-        
-        var consumerName = topicConsumer.ConsumerName;
-        var concurrencyScope = topicConsumer.Scope;
-        var healthState = scope.ServiceProvider
-            .GetRequiredService<KafkaHealthRegistry>()
-            .GetConsumer(consumerName);
-        healthState.MarkStarted();
-
-        _logger.LogInformation(
-            KafkaLogEvents.ConsumerStarting,
-            "Starting Kafka consumer worker '{ConsumerName}' (concurrency scope: {ConcurrencyScope})",
-            consumerName, concurrencyScope);
+        var scope = _rootServiceProvider.CreateScope();
+        var processingCompletion = Task.CompletedTask;
+        KafkaConsumerHealthState? healthState = null;
+        var consumerName = typeof(TConsumer).Name;
 
         try
         {
+            var topicConsumer = scope.ServiceProvider.GetRequiredService<TConsumer>();
+            consumerName = topicConsumer.ConsumerName;
+            var concurrencyScope = topicConsumer.Scope;
+            healthState = scope.ServiceProvider
+                .GetRequiredService<KafkaHealthRegistry>()
+                .GetConsumer(consumerName);
+            healthState.MarkStarted();
+
+            _logger.LogInformation(
+                KafkaLogEvents.ConsumerStarting,
+                "Starting Kafka consumer worker '{ConsumerName}' (concurrency scope: {ConcurrencyScope})",
+                consumerName, concurrencyScope);
+
             var configProvider = scope.ServiceProvider.GetRequiredService<IKafkaConsumerConfigProvider>();
             var configuration = await configProvider.GetSettingsAsync(consumerName, stoppingToken);
 
@@ -60,7 +62,7 @@ internal sealed class KafkaConsumerHostedService<TConsumer, TKey, TValue> : Back
             var deadLetterHandler = scope.ServiceProvider.GetService<IDeadLetterHandler<TKey, TValue>>();
             var keyDeserializer = scope.ServiceProvider.GetService<IKafkaDeserializer<TKey>>();
             var valueDeserializer = scope.ServiceProvider.GetService<IKafkaDeserializer<TValue>>();
-            await using var consumer = factory.Create(
+            var consumer = factory.Create(
                 configuration,
                 consumerName,
                 deadLetterHandler,
@@ -68,8 +70,16 @@ internal sealed class KafkaConsumerHostedService<TConsumer, TKey, TValue> : Back
                 keyDeserializer,
                 valueDeserializer);
 
-            var messageHandler = BuildMessageHandler(scope.ServiceProvider, topicConsumer, concurrencyScope);
-            await consumer.RunAsync(messageHandler, stoppingToken);
+            try
+            {
+                var messageHandler = BuildMessageHandler(scope.ServiceProvider, topicConsumer, concurrencyScope);
+                await consumer.RunAsync(messageHandler, stoppingToken);
+            }
+            finally
+            {
+                await consumer.DisposeAsync();
+                processingCompletion = consumer.ProcessingCompletion;
+            }
 
             _logger.LogInformation(KafkaLogEvents.ConsumerStopped, "Kafka consumer worker '{ConsumerName}' stopped cleanly", consumerName);
         }
@@ -80,14 +90,39 @@ internal sealed class KafkaConsumerHostedService<TConsumer, TKey, TValue> : Back
         catch (Exception ex)
         {
             // Rethrow only when the caller explicitly selected host-wide failure.
-            healthState.MarkFatal(ex);
+            healthState?.MarkFatal(ex);
             _logger.LogCritical(KafkaLogEvents.ConsumerFatal, ex, "Kafka consumer worker '{ConsumerName}' terminated unexpectedly", consumerName);
             if (_failureOptions.Behavior == Extensions.KafkaWorkerExceptionBehavior.StopHost)
                 throw;
         }
         finally
         {
-            healthState.MarkStopped();
+            healthState?.MarkStopped();
+            if (processingCompletion.IsCompleted)
+            {
+                scope.Dispose();
+            }
+            else
+            {
+                _ = DisposeScopeAfterProcessingAsync(processingCompletion, scope);
+            }
+        }
+    }
+
+    private static async Task DisposeScopeAfterProcessingAsync(Task processing, IServiceScope scope)
+    {
+        try
+        {
+            await processing.ConfigureAwait(false);
+        }
+        catch
+        {
+            // The batch host observes the escaped task's exception. This continuation
+            // exists only to keep scoped dependencies alive until execution stops.
+        }
+        finally
+        {
+            scope.Dispose();
         }
     }
 

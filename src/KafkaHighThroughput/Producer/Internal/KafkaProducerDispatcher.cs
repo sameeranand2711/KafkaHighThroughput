@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
 using Confluent.Kafka;
 using KafkaHighThroughput.Producer.Abstractions;
@@ -23,7 +24,6 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
     private readonly ILogger _logger;
     private readonly Task _pumpTask;
     private readonly CancellationTokenSource _cts = new();
-    private readonly CancellationTokenSource _directOperationCts = new();
     private readonly AsyncDeliveryFailureDispatcher<TKey, TValue> _failureDispatcher;
     private readonly KafkaProducerHealthState? _healthState;
     private readonly string _producerName;
@@ -34,6 +34,9 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
     private Task? _disposeTask;
     private int _lifecycleState;
     private int _activePoolOperations;
+    private readonly ConcurrentDictionary<long, Envelope> _pendingDeliveries = new();
+    private readonly SemaphoreSlim _deliverySlots;
+    private long _nextDeliveryId;
 
     // First terminal fault from either the pump or a native callback. Access only
     // through Interlocked because both paths can race.
@@ -55,11 +58,13 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
         _logger = loggerFactory.CreateLogger("KafkaHighThroughput.Producer.Dispatcher");
         _producerName = producerName;
         _healthState = healthState;
+        _healthState?.Configure(settings.ProducerConfig);
         _pumpDrainTimeout = pumpDrainTimeout ?? TimeSpan.FromSeconds(30);
+        _deliverySlots = new SemaphoreSlim(settings.ChannelCapacity, settings.ChannelCapacity);
         _failureDispatcher = new AsyncDeliveryFailureDispatcher<TKey, TValue>(deliveryFailureSink, _logger);
 
         // Construct before the pool because its fatal-error callback can call
-        // SetFault. Sharding selects handles; this channel still has one reader.
+        // SetFault. One reader and one native handle preserve submission order.
         _channel = Channel.CreateBounded<Envelope>(new BoundedChannelOptions(settings.ChannelCapacity)
         {
             SingleReader = true,
@@ -67,7 +72,11 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
             FullMode = BoundedChannelFullMode.Wait,
         });
 
-        var deliveryHandler = new DeliveryReportHandler<TKey, TValue>(metrics, _logger, _failureDispatcher);
+        var deliveryHandler = new DeliveryReportHandler<TKey, TValue>(
+            metrics,
+            _logger,
+            _failureDispatcher,
+            healthState);
         Action<Error> onFatalError = e => SetFault(
                 new KafkaException(e),
                 $"Fatal producer error reported by librdkafka: {e.Reason}");
@@ -98,13 +107,13 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
 
         var activity = KafkaDiagnostics.ActivitySource.StartActivity("kafka.produce.enqueue");
         if (activity is null)
-            return _channel.Writer.WriteAsync(new Envelope(topic, key, value), cancellationToken);
+            return _channel.Writer.WriteAsync(new Envelope(topic, key, value, null), cancellationToken);
 
         activity.SetTag("messaging.system", "kafka");
         activity.SetTag("messaging.operation", "publish");
         activity.SetTag("messaging.destination.name", topic);
         activity.SetTag("kafka.producer.name", _producerName);
-        return WriteWithActivityAsync(new Envelope(topic, key, value), activity, cancellationToken);
+        return WriteWithActivityAsync(new Envelope(topic, key, value, null), activity, cancellationToken);
     }
 
     private async ValueTask WriteWithActivityAsync(
@@ -129,73 +138,35 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
     public async Task<DeliveryResult<TKey, TValue>> ProduceAndWaitForDeliveryAsync(
         string topic, TKey? key, TValue value, CancellationToken cancellationToken = default)
     {
-        EnterPoolOperation();
-        try
-        {
-            return await ProduceAndWaitForDeliveryCoreAsync(topic, key, value, cancellationToken);
-        }
-        finally
-        {
-            ExitPoolOperation();
-        }
-    }
+        if (Volatile.Read(ref _lifecycleState) != 0)
+            throw new ObjectDisposedException(nameof(KafkaProducerDispatcher<TKey, TValue>));
 
-    private async Task<DeliveryResult<TKey, TValue>> ProduceAndWaitForDeliveryCoreAsync(
-        string topic, TKey? key, TValue value, CancellationToken cancellationToken)
-    {
         var fault = Interlocked.CompareExchange(ref _fault, null, null);
         if (fault is not null)
             throw new InvalidOperationException(
                 "This producer has faulted and can no longer accept messages. See the inner exception for the original failure.",
                 fault);
 
-        // Bypass the batching channel for per-message delivery confirmation. The
-        // shared pump continues polling the rented handle to service its callback.
         using var activity = KafkaDiagnostics.ActivitySource.StartActivity("kafka.produce.delivery");
         activity?.SetTag("messaging.system", "kafka");
         activity?.SetTag("messaging.operation", "publish");
         activity?.SetTag("messaging.destination.name", topic);
         activity?.SetTag("kafka.producer.name", _producerName);
 
-        var producer = _pool.Rent(key);
-        var message = new Message<TKey, TValue> { Key = key!, Value = value };
-        _metrics.RecordProduced();
-
-        DeliveryResult<TKey, TValue> result;
+        var completion = new TaskCompletionSource<DeliveryResult<TKey, TValue>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
-                cancellationToken,
-                _directOperationCts.Token);
-            result = await producer.ProduceAsync(topic, message, linkedCts.Token);
+            // Cancellation applies only until the bounded queue accepts the record.
+            // After acceptance the caller observes its definitive delivery outcome.
+            await _channel.Writer.WriteAsync(new Envelope(topic, key, value, completion), cancellationToken);
+            return await completion.Task;
         }
-        catch (ProduceException<TKey, TValue> ex)
+        catch (Exception exception)
         {
-            _metrics.RecordFailed();
-            activity?.SetStatus(System.Diagnostics.ActivityStatusCode.Error, ex.Error.Reason);
-            _logger.LogWarning(KafkaLogEvents.ProducerDeliveryFailed, ex, "Delivery-aware produce failed for topic {Topic}: {Reason}", topic, ex.Error.Reason);
+            activity?.SetStatus(System.Diagnostics.ActivityStatusCode.Error, exception.Message);
             throw;
         }
-
-        // ProduceAsync normally throws for delivery failure; also require an explicit
-        // persisted status before reporting success.
-        if (result.Status != PersistenceStatus.Persisted)
-        {
-            var syntheticError = new Error(
-                ErrorCode.Local_Fail,
-                $"Produce completed without an exception but with persistence status '{result.Status}', not 'Persisted'.");
-
-            _metrics.RecordFailed();
-            activity?.SetStatus(System.Diagnostics.ActivityStatusCode.Error, syntheticError.Reason);
-            _logger.LogWarning(
-                KafkaLogEvents.ProducerDeliveryFailed,
-                "Delivery-aware produce completed without an exception but was not confirmed persisted for topic {Topic}: {Reason} (status={Status})",
-                topic, syntheticError.Reason, result.Status);
-            throw new ProduceException<TKey, TValue>(syntheticError, result);
-        }
-
-        _metrics.RecordDelivered();
-        return result;
     }
 
     private async Task PumpAsync(CancellationToken cancellationToken)
@@ -205,6 +176,7 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
         // Poll while idle so delivery callbacks do not depend on new channel traffic.
         const int idlePollIntervalMs = 100;
 
+        Envelope? inFlight = null;
         try
         {
             while (!cancellationToken.IsCancellationRequested)
@@ -229,19 +201,26 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
                 while (reader.TryRead(out var envelope))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    inFlight = envelope;
                     var producer = _pool.Rent(envelope.Key);
                     await ProduceEnvelopeAsync(producer, envelope, cancellationToken);
+                    inFlight = null;
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
         {
-            // Normal shutdown.
+            if (inFlight is { } envelope)
+                FailEnvelope(envelope, exception);
+            FailPending(reader, exception);
         }
         catch (Exception ex)
         {
             // Complete the channel and make future producers fail fast.
             SetFault(ex, "Producer pump loop terminated unexpectedly");
+            if (inFlight is { } envelope)
+                FailEnvelope(envelope, ex);
+            FailPending(reader, ex);
         }
     }
 
@@ -251,35 +230,156 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
         CancellationToken cancellationToken)
     {
         var message = new Message<TKey, TValue> { Key = envelope.Key!, Value = envelope.Value };
-
-        while (true)
+        var ownsDeliverySlot = envelope.Completion is not null;
+        if (ownsDeliverySlot)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            // Manual polling must keep freeing slots when background polling is disabled.
+            while (!await _deliverySlots.WaitAsync(TimeSpan.FromMilliseconds(50), cancellationToken))
+                PollAllHandles();
+        }
 
-            try
+        try
+        {
+            while (true)
             {
-                producer.Produce(
-                    envelope.Topic,
-                    message,
-                    _pool.OnDeliveryReport);
+                cancellationToken.ThrowIfCancellationRequested();
+                var deliveryId = 0L;
 
-                // Count the message once librdkafka has accepted it. Queue-full
-                // retries are attempts to enqueue the same envelope, not new
-                // produced messages.
-                _metrics.RecordProduced();
-                producer.Poll(TimeSpan.Zero);
-                return;
-            }
-            catch (KafkaException ex) when (ex.Error.Code == ErrorCode.Local_QueueFull)
-            {
-                // Retain this envelope and its selected shard. Stopping the channel
-                // drain lets its bounded capacity propagate broker/native-queue
-                // saturation back to application callers instead of faulting the
-                // dispatcher or dropping/reordering the current envelope.
-                producer.Poll(TimeSpan.Zero);
-                await Task.Delay(TimeSpan.FromMilliseconds(1), cancellationToken);
+                try
+                {
+                    Action<DeliveryReport<TKey, TValue>> callback;
+                    if (envelope.Completion is null)
+                    {
+                        callback = _pool.OnDeliveryReport;
+                    }
+                    else
+                    {
+                        deliveryId = Interlocked.Increment(ref _nextDeliveryId);
+                        _pendingDeliveries[deliveryId] = envelope;
+                        callback = report => CompleteDeliveryAware(deliveryId, report);
+                    }
+
+                    producer.Produce(envelope.Topic, message, callback);
+
+                    // Count the message once librdkafka has accepted it. Queue-full
+                    // retries are attempts to enqueue the same envelope, not new
+                    // produced messages.
+                    _metrics.RecordProduced();
+                    producer.Poll(TimeSpan.Zero);
+                    return;
+                }
+                catch (KafkaException ex) when (ex.Error.Code == ErrorCode.Local_QueueFull)
+                {
+                    if (deliveryId != 0)
+                        _pendingDeliveries.TryRemove(deliveryId, out _);
+
+                    // Retain this envelope and its selected handle. Stopping the channel
+                    // drain lets its bounded capacity propagate broker/native-queue
+                    // saturation back to application callers instead of faulting the
+                    // dispatcher or dropping/reordering the current envelope.
+                    producer.Poll(TimeSpan.Zero);
+                    await Task.Delay(TimeSpan.FromMilliseconds(1), cancellationToken);
+                }
+                catch (Exception exception)
+                {
+                    var releaseDeliverySlot = ownsDeliverySlot;
+                    if (deliveryId != 0)
+                        releaseDeliverySlot = _pendingDeliveries.TryRemove(deliveryId, out _);
+                    if (releaseDeliverySlot)
+                    {
+                        _deliverySlots.Release();
+                        ownsDeliverySlot = false;
+                    }
+                    FailEnvelope(envelope, exception);
+                    return;
+                }
             }
         }
+        catch
+        {
+            if (ownsDeliverySlot)
+                _deliverySlots.Release();
+            throw;
+        }
+    }
+
+    private void CompleteDeliveryAware(
+        long deliveryId,
+        DeliveryReport<TKey, TValue> report)
+    {
+        if (!_pendingDeliveries.TryRemove(deliveryId, out var envelope) ||
+            envelope.Completion is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var completion = envelope.Completion;
+            try
+            {
+                _pool.OnDeliveryReport(report);
+            }
+            catch (Exception exception)
+            {
+                // Observability callbacks must never suppress Kafka's definitive
+                // delivery result or strand the waiting caller.
+                _logger.LogError(
+                    KafkaLogEvents.ProducerDeliveryFailed,
+                    exception,
+                    "Producer delivery observer threw for topic {Topic}",
+                    report.Topic);
+            }
+
+            if (report.Error.IsError || report.Status != PersistenceStatus.Persisted)
+            {
+                var error = report.Error.IsError
+                    ? report.Error
+                    : new Error(ErrorCode.Local_Fail, $"Delivery status was '{report.Status}', not 'Persisted'.");
+                completion.TrySetException(new ProduceException<TKey, TValue>(error, report));
+                return;
+            }
+
+            completion.TrySetResult(report);
+        }
+        finally
+        {
+            _deliverySlots.Release();
+        }
+    }
+
+    private void FailPending(ChannelReader<Envelope> reader, Exception exception)
+    {
+        while (reader.TryRead(out var envelope))
+            FailEnvelope(envelope, exception);
+    }
+
+    private void FailPendingDeliveries(Exception exception)
+    {
+        foreach (var pending in _pendingDeliveries)
+        {
+            if (_pendingDeliveries.TryRemove(pending.Key, out var envelope))
+            {
+                _deliverySlots.Release();
+                FailEnvelope(envelope, exception);
+            }
+        }
+    }
+
+    private void FailEnvelope(Envelope envelope, Exception exception)
+    {
+        var error = exception is KafkaException kafkaException
+            ? kafkaException.Error
+            : new Error(ErrorCode.Local_Fail, exception.Message);
+        _metrics.RecordFailed();
+        _failureDispatcher.ReportLocalFailure(envelope.Topic, envelope.Key, envelope.Value, error);
+        envelope.Completion?.TrySetException(exception);
+        _logger.LogWarning(
+            KafkaLogEvents.ProducerDeliveryFailed,
+            exception,
+            "Accepted producer record failed before broker delivery for topic {Topic}: {Reason}",
+            envelope.Topic,
+            error.Reason);
     }
 
     /// <summary>
@@ -294,6 +394,7 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
         _healthState?.MarkFatal(ex);
         _logger.LogCritical(KafkaLogEvents.ProducerFatal, ex, "{Message}; producer is now faulted and will reject further messages.", message);
         _channel.Writer.TryComplete(ex);
+        FailPendingDeliveries(ex);
     }
 
     private void PollAllHandles()
@@ -358,18 +459,6 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
 
         try
         {
-            _directOperationCts.Cancel();
-        }
-        catch (Exception ex)
-        {
-            firstException = ex;
-        }
-
-        if (Volatile.Read(ref _activePoolOperations) == 0)
-            _poolOperationsDrained.TrySetResult();
-
-        try
-        {
             await _pumpTask.WaitAsync(_pumpDrainTimeout);
         }
         catch (TimeoutException)
@@ -393,6 +482,9 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
             firstException ??= ex;
         }
 
+        if (Volatile.Read(ref _activePoolOperations) == 0)
+            _poolOperationsDrained.TrySetResult();
+
         try
         {
             await _poolOperationsDrained.Task;
@@ -410,6 +502,9 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
         {
             firstException ??= ex;
         }
+
+        FailPendingDeliveries(new TimeoutException(
+            "Producer disposal completed before Kafka reported delivery outcomes for all accepted records."));
 
         try
         {
@@ -430,8 +525,8 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
         }
         finally
         {
-            _directOperationCts.Dispose();
             _cts.Dispose();
+            _deliverySlots.Dispose();
             Volatile.Write(ref _lifecycleState, 2);
         }
 
@@ -445,10 +540,6 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
             throw new ObjectDisposedException(nameof(KafkaProducerDispatcher<TKey, TValue>));
 
         Interlocked.Increment(ref _activePoolOperations);
-
-        // Close the race where disposal begins between the first state check and
-        // incrementing the operation count. Disposal will now wait for this method
-        // to release its lease before disposing the native handles.
         if (Volatile.Read(ref _lifecycleState) == 0)
             return;
 
@@ -465,5 +556,9 @@ internal sealed class KafkaProducerDispatcher<TKey, TValue> : IKafkaProducer<TKe
         }
     }
 
-    private readonly record struct Envelope(string Topic, TKey? Key, TValue Value);
+    private readonly record struct Envelope(
+        string Topic,
+        TKey? Key,
+        TValue Value,
+        TaskCompletionSource<DeliveryResult<TKey, TValue>>? Completion);
 }

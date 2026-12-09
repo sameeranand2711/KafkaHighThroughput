@@ -27,7 +27,7 @@ public static class ConsumerExample
                 ["KafkaConsumerWorkers:Consumers:0:GroupId"] = "high-throughput-group",
                 ["KafkaConsumerWorkers:Consumers:0:Topics:0"] = "high-volume-topic",
                 ["KafkaConsumerWorkers:Consumers:0:AutoOffsetReset"] = "Earliest",
-                ["KafkaConsumerWorkers:Consumers:0:BatchMaxSize"] = "5000",
+                ["KafkaConsumerWorkers:Consumers:0:BatchMaxSize"] = "100",
                 ["KafkaConsumerWorkers:Consumers:0:BatchMaxLingerMs"] = "200",
                 ["KafkaConsumerWorkers:Consumers:0:ProcessingMode"] = "Parallel",
                 ["KafkaConsumerWorkers:Consumers:0:RetryMaxAttempts"] = "3",

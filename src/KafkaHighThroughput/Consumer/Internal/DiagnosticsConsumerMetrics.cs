@@ -31,6 +31,7 @@ internal sealed class DiagnosticsConsumerMetrics : IConsumerMetrics, IDisposable
     private readonly Counter<long> _commitSuccesses;
     private readonly ObservableGauge<double> _lastPollAgeMs;
     private readonly string _consumerName;
+    private readonly KeyValuePair<string, object?> _consumerTag;
     private int _currentQueueDepth;
     private long _lastPollTimestamp;
 
@@ -40,6 +41,7 @@ internal sealed class DiagnosticsConsumerMetrics : IConsumerMetrics, IDisposable
     public DiagnosticsConsumerMetrics(IMeterFactory? meterFactory = null, string consumerName = "default")
     {
         _consumerName = consumerName;
+        _consumerTag = new("consumer", consumerName);
         _meter = meterFactory?.Create(MeterName) ?? new Meter(MeterName);
 
         _consumed = _meter.CreateCounter<long>("kafka.consumer.messages_consumed");
@@ -57,7 +59,7 @@ internal sealed class DiagnosticsConsumerMetrics : IConsumerMetrics, IDisposable
         _commitSuccesses = _meter.CreateCounter<long>("kafka.consumer.commit_successes");
         _queueDepth = _meter.CreateObservableGauge(
             "kafka.consumer.queue_depth",
-            () => Volatile.Read(ref _currentQueueDepth),
+            () => new Measurement<int>(Volatile.Read(ref _currentQueueDepth), _consumerTag),
             unit: "messages");
         _lastPollAgeMs = _meter.CreateObservableGauge(
             "kafka.consumer.last_poll_age_ms",
@@ -71,13 +73,13 @@ internal sealed class DiagnosticsConsumerMetrics : IConsumerMetrics, IDisposable
             description: "Current consumer lag (high watermark - current offset) per partition, as of the last RecordLag call.");
     }
 
-    public void RecordConsumed(int count = 1) => _consumed.Add(count);
-    public void RecordProcessed(int count = 1) => _processed.Add(count);
-    public void RecordProcessingFailed(int count = 1) => _processingFailed.Add(count);
-    public void RecordBatchSize(int size) => _batchSize.Record(size);
-    public void RecordProcessingLatency(TimeSpan elapsed) => _processingLatencyMs.Record(elapsed.TotalMilliseconds);
-    public void RecordCommitLatency(TimeSpan elapsed) => _commitLatencyMs.Record(elapsed.TotalMilliseconds);
-    public void RecordCommitFailure() => _commitFailures.Add(1);
+    public void RecordConsumed(int count = 1) => _consumed.Add(count, _consumerTag);
+    public void RecordProcessed(int count = 1) => _processed.Add(count, _consumerTag);
+    public void RecordProcessingFailed(int count = 1) => _processingFailed.Add(count, _consumerTag);
+    public void RecordBatchSize(int size) => _batchSize.Record(size, _consumerTag);
+    public void RecordProcessingLatency(TimeSpan elapsed) => _processingLatencyMs.Record(elapsed.TotalMilliseconds, _consumerTag);
+    public void RecordCommitLatency(TimeSpan elapsed) => _commitLatencyMs.Record(elapsed.TotalMilliseconds, _consumerTag);
+    public void RecordCommitFailure() => _commitFailures.Add(1, _consumerTag);
 
     public void RecordLag(string topic, int partition, long lag) =>
         _lastKnownLag[(topic, partition)] = lag;
@@ -88,15 +90,15 @@ internal sealed class DiagnosticsConsumerMetrics : IConsumerMetrics, IDisposable
         _lastKnownLag.TryRemove((topic, partition), out _);
 
     public void RecordPartitionPaused(string topic, int partition) =>
-        _partitionsPaused.Add(1, new KeyValuePair<string, object?>("topic", topic), new KeyValuePair<string, object?>("partition", partition));
+        _partitionsPaused.Add(1, _consumerTag, new("topic", topic), new("partition", partition));
 
     public void RecordPartitionResumed(string topic, int partition) =>
-        _partitionsResumed.Add(1, new KeyValuePair<string, object?>("topic", topic), new KeyValuePair<string, object?>("partition", partition));
+        _partitionsResumed.Add(1, _consumerTag, new("topic", topic), new("partition", partition));
     public void RecordQueueDepth(int depth) => Interlocked.Exchange(ref _currentQueueDepth, depth);
-    public void RecordRetry(string topic) => _retries.Add(1, new KeyValuePair<string, object?>("topic", topic));
-    public void RecordDeadLetter(string topic) => _deadLetters.Add(1, new KeyValuePair<string, object?>("topic", topic));
-    public void RecordRebalance(string kind) => _rebalances.Add(1, new KeyValuePair<string, object?>("kind", kind));
-    public void RecordCommitSuccess() => _commitSuccesses.Add(1);
+    public void RecordRetry(string topic) => _retries.Add(1, _consumerTag, new("topic", topic));
+    public void RecordDeadLetter(string topic) => _deadLetters.Add(1, _consumerTag, new("topic", topic));
+    public void RecordRebalance(string kind) => _rebalances.Add(1, _consumerTag, new("kind", kind));
+    public void RecordCommitSuccess() => _commitSuccesses.Add(1, _consumerTag);
     public void RecordPoll() => Interlocked.Exchange(ref _lastPollTimestamp, System.Diagnostics.Stopwatch.GetTimestamp());
 
     private IEnumerable<Measurement<long>> ObserveLag()
@@ -111,12 +113,13 @@ internal sealed class DiagnosticsConsumerMetrics : IConsumerMetrics, IDisposable
         }
     }
 
-    private double ObserveLastPollAge()
+    private Measurement<double> ObserveLastPollAge()
     {
         var timestamp = Interlocked.Read(ref _lastPollTimestamp);
-        return timestamp == 0
+        var age = timestamp == 0
             ? double.PositiveInfinity
             : System.Diagnostics.Stopwatch.GetElapsedTime(timestamp).TotalMilliseconds;
+        return new Measurement<double>(age, _consumerTag);
     }
 
     public void Dispose() => _meter.Dispose();

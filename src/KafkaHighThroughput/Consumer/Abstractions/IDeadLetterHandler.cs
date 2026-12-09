@@ -7,7 +7,12 @@ namespace KafkaHighThroughput.Consumer.Abstractions;
 /// </summary>
 public interface IDeadLetterHandler<TKey, TValue>
 {
-    /// <summary>Handles a message after its configured processing attempts are exhausted.</summary>
+    /// <summary>
+    /// Handles a message after its configured processing attempts are exhausted.
+    /// With ContinueAfterDeadLetter, successful completion permits offset acknowledgement.
+    /// Await durable dead-letter persistence or broker delivery before returning and
+    /// propagate failures so the source record remains eligible for replay.
+    /// </summary>
     Task HandleAsync(ConsumeResult<TKey, TValue> message, Exception exception, CancellationToken cancellationToken);
 }
 

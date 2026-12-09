@@ -19,13 +19,23 @@ public sealed class KafkaConsumerWorkerOptions
     public string AutoOffsetReset { get; set; } = "Earliest";
     public string PartitionAssignmentStrategy { get; set; } = "CooperativeSticky";
 
+    /// <summary>
+    /// Additional native librdkafka consumer properties, including SASL and TLS settings.
+    /// Properties whose behavior is owned by the library cannot be overridden.
+    /// </summary>
+    public Dictionary<string, string> ClientProperties { get; set; } =
+        new(StringComparer.OrdinalIgnoreCase);
+
     public int FetchMinBytes { get; set; } = 1_048_576;
     public int FetchWaitMaxMs { get; set; } = 100;
     public int SessionTimeoutMs { get; set; } = 30_000;
     public int MaxPollIntervalMs { get; set; } = 300_000;
 
-    public int ChannelCapacity { get; set; } = 20_000;
-    public int BatchMaxSize { get; set; } = 5_000;
+    /// <summary>
+    /// Managed queue capacity. Size it against maximum payload bytes as well as message count.
+    /// </summary>
+    public int ChannelCapacity { get; set; } = 512;
+    public int BatchMaxSize { get; set; } = 100;
     public int BatchMaxLingerMs { get; set; } = 200;
     public int PollTimeoutMs { get; set; } = 100;
 

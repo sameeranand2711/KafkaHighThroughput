@@ -13,10 +13,23 @@ namespace KafkaHighThroughput.Hosting.Internal;
 /// </summary>
 internal static class KafkaProducerOptionsMapper
 {
+    private static readonly HashSet<string> ReservedClientProperties = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bootstrap.servers", "linger.ms", "batch.size", "compression.type", "acks",
+        "enable.idempotence", "queue.buffering.max.messages", "queue.buffering.max.kbytes",
+        "transactional.id",
+    };
+
     public static KafkaProducerSettings ToSettings(KafkaProducerClientOptions options)
     {
         if (string.IsNullOrWhiteSpace(options.BootstrapServers))
             throw new InvalidOperationException($"Producer '{options.Name}': BootstrapServers is required.");
+
+        ValidateClientProperties(options.Name, options.ClientProperties);
+
+        if (options.EnableSharding)
+            throw new InvalidOperationException(
+                $"Producer '{options.Name}': EnableSharding cannot preserve Kafka partition ordering and is not supported.");
 
         if (!Enum.TryParse<CompressionType>(options.CompressionType, ignoreCase: true, out var compressionType))
             throw new InvalidOperationException(
@@ -44,7 +57,9 @@ internal static class KafkaProducerOptionsMapper
 
         return new KafkaProducerSettings
         {
-            ProducerConfig = new ProducerConfig
+            ProducerConfig = new ProducerConfig(new Dictionary<string, string>(
+                options.ClientProperties,
+                StringComparer.OrdinalIgnoreCase))
             {
                 BootstrapServers = options.BootstrapServers,
                 LingerMs = options.LingerMs,
@@ -60,5 +75,15 @@ internal static class KafkaProducerOptionsMapper
             ShardCount = options.ShardCount,
             EnableMetrics = options.EnableMetrics,
         };
+    }
+
+    private static void ValidateClientProperties(string name, Dictionary<string, string>? properties)
+    {
+        if (properties is null)
+            throw new InvalidOperationException($"Producer '{name}': ClientProperties must not be null.");
+
+        var reserved = properties.Keys.FirstOrDefault(ReservedClientProperties.Contains);
+        if (reserved is not null)
+            throw new InvalidOperationException($"Producer '{name}': ClientProperties cannot override library-owned property '{reserved}'.");
     }
 }

@@ -65,7 +65,7 @@ public sealed class KafkaConsumerConfigEntity
     public string GroupId { get; set; } = string.Empty;
     public string TopicsCsv { get; set; } = string.Empty;
     public string AutoOffsetReset { get; set; } = "Earliest";
-    public int BatchMaxSize { get; set; } = 5_000;
+    public int BatchMaxSize { get; set; } = 100;
     public int BatchMaxLingerMs { get; set; } = 200;
     public string ProcessingMode { get; set; } = "Parallel";
     public int RetryMaxAttempts { get; set; } = 3;

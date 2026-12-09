@@ -22,16 +22,16 @@ public sealed class KafkaConsumerSettings
     /// Capacity of the bounded channel between polling and batch processing. When both
     /// this channel and the deferred buffer fill, assignments are paused while polling continues.
     /// </summary>
-    public int ChannelCapacity { get; init; } = 20_000;
+    public int ChannelCapacity { get; init; } = 512;
 
     /// <summary>
     /// Capacity for records already consumed but not immediately accepted by the data
     /// channel. Reaching this shared bound pauses current assignments.
     /// </summary>
-    public int DeferredBufferCapacity { get; init; } = 256;
+    public int DeferredBufferCapacity { get; init; } = 64;
 
     /// <summary>Maximum number of messages to accumulate before flushing a batch.</summary>
-    public int BatchMaxSize { get; init; } = 5_000;
+    public int BatchMaxSize { get; init; } = 100;
 
     /// <summary>Maximum time to wait to fill a batch before flushing a partial one.</summary>
     public TimeSpan BatchMaxLinger { get; init; } = TimeSpan.FromMilliseconds(200);

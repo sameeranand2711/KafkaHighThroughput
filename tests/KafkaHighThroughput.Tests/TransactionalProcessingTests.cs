@@ -15,6 +15,12 @@ namespace KafkaHighThroughput.Tests;
 public sealed class TransactionalProcessingTests
 {
     [Fact]
+    public void Transactional_retry_rejects_undefined_poison_behavior()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => Executor(new RecordingSession(), retryMaxAttempts: 1, poisonBehavior: (PoisonMessageBehavior)999));
+    }
+
+    [Fact]
     public void Transactional_registration_is_additive_and_identity_is_explicit()
     {
         var services = new ServiceCollection();

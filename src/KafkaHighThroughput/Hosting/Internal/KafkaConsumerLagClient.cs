@@ -12,7 +12,7 @@ internal sealed class KafkaConsumerLagClientFactory : IConsumerLagClientFactory
         return new KafkaConsumerLagClient(new AdminClientBuilder(config).Build());
     }
 
-    internal static AdminClientConfig CreateAdminConfig(ConsumerConfig consumerConfig)
+    internal static AdminClientConfig CreateAdminConfig(ClientConfig consumerConfig)
     {
         // ConsumerConfig contains group, fetch, assignment, and polling properties
         // that are invalid for an admin client. Copy only ClientConfig's shared

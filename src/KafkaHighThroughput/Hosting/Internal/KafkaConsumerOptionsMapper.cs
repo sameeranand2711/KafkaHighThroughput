@@ -13,6 +13,13 @@ namespace KafkaHighThroughput.Hosting.Internal;
 /// </summary>
 internal static class KafkaConsumerOptionsMapper
 {
+    private static readonly HashSet<string> ReservedClientProperties = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bootstrap.servers", "group.id", "enable.auto.commit", "enable.auto.offset.store",
+        "auto.offset.reset", "partition.assignment.strategy", "fetch.min.bytes",
+        "fetch.wait.max.ms", "session.timeout.ms", "max.poll.interval.ms",
+    };
+
     public static KafkaConsumerWorkerConfiguration ToSettings(KafkaConsumerWorkerOptions options)
     {
         if (string.IsNullOrWhiteSpace(options.BootstrapServers))
@@ -21,6 +28,8 @@ internal static class KafkaConsumerOptionsMapper
             throw new InvalidOperationException($"Consumer '{options.Name}': GroupId is required.");
         if (options.Topics.Count == 0)
             throw new InvalidOperationException($"Consumer '{options.Name}': at least one topic is required.");
+
+        ValidateClientProperties(options.Name, options.ClientProperties);
 
         if (!Enum.TryParse<AutoOffsetReset>(options.AutoOffsetReset, ignoreCase: true, out var autoOffsetReset))
             throw new InvalidOperationException(
@@ -38,7 +47,8 @@ internal static class KafkaConsumerOptionsMapper
                 $"Consumer '{options.Name}': invalid ProcessingMode '{options.ProcessingMode}'. " +
                 $"Must be '{nameof(BatchProcessingMode.Parallel)}' or '{nameof(BatchProcessingMode.OrderedByPartition)}'.");
 
-        if (!Enum.TryParse<PoisonMessageBehavior>(options.PoisonMessageBehavior, ignoreCase: true, out var poisonMessageBehavior))
+        if (!Enum.TryParse<PoisonMessageBehavior>(options.PoisonMessageBehavior, ignoreCase: true, out var poisonMessageBehavior) ||
+            !Enum.IsDefined(poisonMessageBehavior))
             throw new InvalidOperationException(
                 $"Consumer '{options.Name}': invalid PoisonMessageBehavior '{options.PoisonMessageBehavior}'.");
 
@@ -88,11 +98,14 @@ internal static class KafkaConsumerOptionsMapper
 
         var settings = new KafkaConsumerSettings
         {
-            ConsumerConfig = new ConsumerConfig
+            ConsumerConfig = new ConsumerConfig(new Dictionary<string, string>(
+                options.ClientProperties,
+                StringComparer.OrdinalIgnoreCase))
             {
                 BootstrapServers = options.BootstrapServers,
                 GroupId = options.GroupId,
                 EnableAutoCommit = false, // library-managed batch commits - never overridden here
+                EnableAutoOffsetStore = false,
                 AutoOffsetReset = autoOffsetReset,
                 FetchMinBytes = options.FetchMinBytes,
                 FetchWaitMaxMs = options.FetchWaitMaxMs,
@@ -123,5 +136,15 @@ internal static class KafkaConsumerOptionsMapper
                 ? null
                 : TimeSpan.FromMilliseconds(options.HandlerTimeoutMs),
         };
+    }
+
+    private static void ValidateClientProperties(string name, Dictionary<string, string>? properties)
+    {
+        if (properties is null)
+            throw new InvalidOperationException($"Consumer '{name}': ClientProperties must not be null.");
+
+        var reserved = properties.Keys.FirstOrDefault(ReservedClientProperties.Contains);
+        if (reserved is not null)
+            throw new InvalidOperationException($"Consumer '{name}': ClientProperties cannot override library-owned property '{reserved}'.");
     }
 }

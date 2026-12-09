@@ -18,7 +18,7 @@ internal sealed class DatabaseKafkaConsumerConfigProvider : IKafkaConsumerConfig
 
     public async Task<KafkaConsumerWorkerConfiguration> GetSettingsAsync(string consumerName, CancellationToken cancellationToken)
     {
-        using var scope = _scopeFactory.CreateScope();
+        await using var scope = _scopeFactory.CreateAsyncScope();
         var repository = scope.ServiceProvider.GetRequiredService<IKafkaConsumerConfigRepository>();
 
         var options = await repository.GetByNameAsync(consumerName, cancellationToken)

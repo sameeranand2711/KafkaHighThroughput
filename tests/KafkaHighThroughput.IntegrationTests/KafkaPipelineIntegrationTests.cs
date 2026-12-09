@@ -9,6 +9,7 @@ using KafkaHighThroughput.Hosting.Health;
 using KafkaHighThroughput.Hosting.Internal;
 using KafkaHighThroughput.Producer.Configuration;
 using KafkaHighThroughput.Producer.Internal;
+using KafkaHighThroughput.Serialization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -21,6 +22,79 @@ public sealed class KafkaPipelineIntegrationTests
 {
     private readonly KafkaFixture _fixture;
     public KafkaPipelineIntegrationTests(KafkaFixture fixture) => _fixture = fixture;
+
+    [DockerKafkaFact]
+    public async Task Native_auto_commit_cannot_advance_before_durable_handler_completion()
+    {
+        var topic = await CreateTopicAsync();
+        var group = $"durable-effect-{Guid.NewGuid():N}";
+        await ProduceAsync(topic, "pending-effect");
+        await using var host = CreateHost(group, topic, enableNativeAutoCommit: true);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var durableCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run = host.RunAsync(async (_, _) => { started.TrySetResult(); await durableCommit.Task; }, cancellation.Token);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            // Allow multiple configured native auto-commit intervals to elapse.
+            await Task.Delay(350);
+            using var observer = CreateConsumer(group);
+            var partition = new TopicPartition(topic, new Partition(0));
+            Assert.True(observer.Committed([partition], TimeSpan.FromSeconds(2)).Single().Offset.Value < 1);
+            durableCommit.TrySetResult();
+            await WaitForCommittedOffsetAsync(group, partition, new Offset(1));
+        }
+        finally
+        {
+            durableCommit.TrySetResult();
+            cancellation.Cancel();
+            await run.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    [DockerKafkaFact]
+    public async Task Malformed_event_stops_consumption_and_replays_before_later_valid_events()
+    {
+        var topic = await CreateTopicAsync();
+        var group = $"malformed-{Guid.NewGuid():N}";
+        await ProduceAsync(topic, "malformed");
+        await ProduceAsync(topic, "valid-after-malformed");
+        await using (var host = CreateHost(group, topic, valueDeserializer: new RejectMalformedDeserializer()))
+        {
+            var handled = 0;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await Assert.ThrowsAsync<ConsumeException>(() => host.RunAsync((_, _) =>
+            {
+                Interlocked.Increment(ref handled);
+                return Task.CompletedTask;
+            }, deadline.Token).WaitAsync(TimeSpan.FromSeconds(20)));
+            Assert.Equal(0, handled);
+        }
+        using var observer = CreateConsumer(group);
+        var partition = new TopicPartition(topic, new Partition(0));
+        Assert.True(observer.Committed([partition], TimeSpan.FromSeconds(2)).Single().Offset.Value < 1);
+        observer.Subscribe(topic);
+        Assert.Equal("malformed", ConsumeUntil(observer, _ => true).Message.Value);
+        observer.Close();
+    }
+
+    [DockerKafkaFact]
+    public async Task Failed_dead_letter_persistence_does_not_commit_the_source_offset()
+    {
+        var topic = await CreateTopicAsync();
+        var group = $"failed-dlq-{Guid.NewGuid():N}";
+        await ProduceAsync(topic, "poison");
+        await using (var host = CreateHost(group, topic, PoisonMessageBehavior.ContinueAfterDeadLetter, new FailingDeadLetterHandler()))
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => host.RunAsync(
+                (_, _) => throw new InvalidOperationException("poison"), deadline.Token).WaitAsync(TimeSpan.FromSeconds(20)));
+            Assert.Equal("Dead-letter storage failed", error.Message);
+        }
+        using var observer = CreateConsumer(group);
+        Assert.True(observer.Committed([new TopicPartition(topic, new Partition(0))], TimeSpan.FromSeconds(2)).Single().Offset.Value < 1);
+    }
 
     [DockerKafkaFact]
     public async Task Produces_and_consumes_real_messages()
@@ -196,7 +270,7 @@ public sealed class KafkaPipelineIntegrationTests
     }
 
     [DockerKafkaFact]
-    public async Task Rebalance_occurs_while_library_handlers_are_in_flight()
+    public async Task Revoked_assignment_cannot_commit_after_stale_handler_completes()
     {
         var topic = await CreateTopicAsync(partitions: 2);
         var group = $"rebalance-{Guid.NewGuid():N}";
@@ -222,17 +296,43 @@ public sealed class KafkaPipelineIntegrationTests
         {
             await allHandlersStarted.Task.WaitAsync(TimeSpan.FromSeconds(20));
 
-            for (var rebalance = 0; rebalance < 3; rebalance++)
+            using var second = CreateConsumer(group);
+            second.Subscribe(topic);
+            ConsumeResult<string, string>? replayed = null;
+            var assignmentDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+            while (DateTime.UtcNow < assignmentDeadline && second.Assignment.Count == 0)
             {
-                using var second = CreateConsumer(group);
-                second.Subscribe(topic);
-                var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-                while (DateTime.UtcNow < deadline && second.Assignment.Count == 0)
-                    second.Consume(TimeSpan.FromMilliseconds(100));
-
-                Assert.NotEmpty(second.Assignment);
-                second.Close();
+                var consumed = second.Consume(TimeSpan.FromMilliseconds(100));
+                if (consumed is not null && !consumed.IsPartitionEOF)
+                    replayed = consumed;
             }
+
+            var transferred = Assert.Single(second.Assignment);
+            var expectedReplay = $"partition-{(transferred.Partition.Value == 0 ? "zero" : "one")}";
+            if (replayed?.TopicPartition != transferred)
+                replayed = ConsumeUntil(second, value => value == expectedReplay);
+
+            Assert.NotNull(replayed);
+            Assert.Equal(expectedReplay, replayed.Message.Value);
+
+            releaseHandlers.TrySetResult();
+
+            var retained = new TopicPartition(
+                topic,
+                new Partition(transferred.Partition.Value == 0 ? 1 : 0));
+            await WaitForCommittedOffsetAsync(group, retained, new Offset(1));
+
+            var transferredCommit = second.Committed([transferred], TimeSpan.FromSeconds(2)).Single();
+            Assert.True(
+                transferredCommit.Offset == Offset.Unset || transferredCommit.Offset.Value < 1,
+                $"Stale owner committed {transferredCommit.Offset} for revoked {transferred}.");
+
+            await ProduceToPartitionAsync(topic, transferred.Partition.Value, "after-rebalance");
+            Assert.Equal(
+                "after-rebalance",
+                ConsumeUntil(second, value => value == "after-rebalance").Message.Value);
+
+            second.Close();
         }
         finally
         {
@@ -240,7 +340,7 @@ public sealed class KafkaPipelineIntegrationTests
             hostCts.Cancel();
             await hostTask.WaitAsync(TimeSpan.FromSeconds(15));
         }
-        Assert.True(Volatile.Read(ref handlersStarted) >= 2);
+        Assert.Equal(2, Volatile.Read(ref handlersStarted));
     }
 
     [DockerKafkaFact]
@@ -511,7 +611,9 @@ public sealed class KafkaPipelineIntegrationTests
         TimeSpan? batchMaxLinger = null,
         ConsumerShutdownMode shutdownMode = ConsumerShutdownMode.Graceful,
         TimeSpan? shutdownDrainTimeout = null,
-        int? socketTimeoutMs = null)
+        int? socketTimeoutMs = null,
+        bool enableNativeAutoCommit = false,
+        IKafkaDeserializer<string>? valueDeserializer = null)
     {
         var retry = new ExponentialBackoffRetryPolicy<string, string>(
             1,
@@ -521,19 +623,24 @@ public sealed class KafkaPipelineIntegrationTests
             NullLogger.Instance,
             behavior);
 
-        return new KafkaBatchConsumerHost<string, string>(
-            ConsumerSettings(
+        var settings = ConsumerSettings(
                 group,
                 topic,
                 batchMaxSize,
                 batchMaxLinger ?? TimeSpan.Zero,
                 shutdownMode,
                 shutdownDrainTimeout,
-                socketTimeoutMs),
+                socketTimeoutMs);
+        settings.ConsumerConfig.EnableAutoCommit = enableNativeAutoCommit;
+        settings.ConsumerConfig.EnableAutoOffsetStore = true;
+        settings.ConsumerConfig.AutoCommitIntervalMs = 100;
+        return new KafkaBatchConsumerHost<string, string>(
+            settings,
             new SizeOrLingerBatchAccumulator<string, string>(batchMaxSize, batchMaxLinger ?? TimeSpan.Zero),
             new ParallelBatchProcessor<string, string>(2, retry),
             NullConsumerMetrics.Instance,
-            NullLoggerFactory.Instance);
+            NullLoggerFactory.Instance,
+            valueDeserializer: valueDeserializer);
     }
 
     private KafkaConsumerSettings ConsumerSettings(
@@ -620,6 +727,21 @@ public sealed class KafkaPipelineIntegrationTests
             Received.TrySetResult(message);
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class RejectMalformedDeserializer : IKafkaDeserializer<string>
+    {
+        public string Deserialize(ReadOnlySpan<byte> payload)
+        {
+            var value = System.Text.Encoding.UTF8.GetString(payload);
+            return value == "malformed" ? throw new System.Text.Json.JsonException("Malformed business event") : value;
+        }
+    }
+
+    private sealed class FailingDeadLetterHandler : IDeadLetterHandler<string, string>
+    {
+        public Task HandleAsync(ConsumeResult<string, string> message, Exception exception, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Dead-letter storage failed");
     }
 
     private sealed class HostedConsumerProbe

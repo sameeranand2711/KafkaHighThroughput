@@ -2,6 +2,7 @@ using Confluent.Kafka;
 using KafkaHighThroughput.Producer.Abstractions;
 using KafkaHighThroughput.Diagnostics;
 using Microsoft.Extensions.Logging;
+using KafkaHighThroughput.Hosting.Health;
 
 namespace KafkaHighThroughput.Producer.Internal;
 
@@ -16,15 +17,18 @@ internal sealed class DeliveryReportHandler<TKey, TValue>
     private readonly IProducerMetrics _metrics;
     private readonly ILogger _logger;
     private readonly AsyncDeliveryFailureDispatcher<TKey, TValue> _failureDispatcher;
+    private readonly KafkaProducerHealthState? _healthState;
 
     public DeliveryReportHandler(
         IProducerMetrics metrics,
         ILogger logger,
-        AsyncDeliveryFailureDispatcher<TKey, TValue> failureDispatcher)
+        AsyncDeliveryFailureDispatcher<TKey, TValue> failureDispatcher,
+        KafkaProducerHealthState? healthState = null)
     {
         _metrics = metrics;
         _logger = logger;
         _failureDispatcher = failureDispatcher;
+        _healthState = healthState;
     }
 
     /// <summary>
@@ -33,18 +37,40 @@ internal sealed class DeliveryReportHandler<TKey, TValue>
     /// </summary>
     public void Handle(DeliveryReport<TKey, TValue> report)
     {
-        if (report.Error.Code != ErrorCode.NoError)
+        if (report.Error.Code != ErrorCode.NoError || report.Status != PersistenceStatus.Persisted)
         {
-            _metrics.RecordFailed();
+            var error = report.Error.Code != ErrorCode.NoError
+                ? report.Error
+                : new Error(
+                    ErrorCode.Local_Fail,
+                    $"Delivery status was '{report.Status}', not 'Persisted'.");
+            TryRecordMetric(_metrics.RecordFailed);
+            _healthState?.MarkDeliveryFailure(error);
             _logger.LogWarning(
                 KafkaLogEvents.ProducerDeliveryFailed,
                 "Delivery failed for topic {Topic} partition {Partition}: {Reason}",
-                report.Topic, report.Partition.Value, report.Error.Reason);
-            _failureDispatcher.Report(report);
+                report.Topic, report.Partition.Value, error.Reason);
+            _failureDispatcher.Report(report, error);
         }
         else
         {
-            _metrics.RecordDelivered();
+            TryRecordMetric(_metrics.RecordDelivered);
+            _healthState?.MarkDeliverySuccess();
+        }
+    }
+
+    private void TryRecordMetric(Action record)
+    {
+        try
+        {
+            record();
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(
+                KafkaLogEvents.ProducerDeliveryFailed,
+                exception,
+                "Producer metrics implementation threw while recording a delivery outcome");
         }
     }
 }

@@ -247,7 +247,7 @@ public sealed class UsabilityAndResourceTests
         var report = await provider.GetRequiredService<HealthCheckService>().CheckHealthAsync(
             registration => registration.Name is "kafka_producer_orders" or "kafka_consumer_billing");
 
-        Assert.Equal(HealthStatus.Healthy, report.Status);
+        Assert.Equal(HealthStatus.Unhealthy, report.Status);
         Assert.Equal(2, report.Entries.Count);
     }
 
@@ -268,7 +268,7 @@ public sealed class UsabilityAndResourceTests
         var report = await provider.GetRequiredService<HealthCheckService>().CheckHealthAsync(
             registration => registration.Name.StartsWith("kafka_producer_orders", StringComparison.Ordinal));
 
-        Assert.Equal(HealthStatus.Healthy, report.Status);
+        Assert.Equal(HealthStatus.Unhealthy, report.Status);
         Assert.Contains("kafka_producer_orders~002Feu~0020west", report.Entries.Keys);
         Assert.Contains("kafka_producer_orders~0020eu~002Fwest", report.Entries.Keys);
         Assert.Contains("kafka_producer_orders~007E002F", report.Entries.Keys);

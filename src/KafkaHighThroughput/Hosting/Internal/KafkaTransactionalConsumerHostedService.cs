@@ -61,6 +61,7 @@ internal sealed class KafkaTransactionalConsumerHostedService<
         {
             var configProvider = workerScope.ServiceProvider.GetRequiredService<IKafkaConsumerConfigProvider>();
             var configuration = await configProvider.GetSettingsAsync(consumerName, stoppingToken);
+            healthState.Configure(configuration.Settings.ConsumerConfig, configuration.Settings.Topics);
             TransactionalWorkerValidator.Validate<TConsumer, TInputKey, TInputValue, TOutputKey, TOutputValue>(
                 configuration,
                 _registration,

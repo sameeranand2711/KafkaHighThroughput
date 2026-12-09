@@ -37,7 +37,7 @@ internal sealed class AsyncDeliveryFailureDispatcher<TKey, TValue> : IAsyncDispo
         _pumpTask = Task.Run(PumpAsync);
     }
 
-    public void Report(DeliveryReport<TKey, TValue> report)
+    public void Report(DeliveryReport<TKey, TValue> report, Error? overrideError = null)
     {
         if (_channel is null)
             return;
@@ -47,7 +47,7 @@ internal sealed class AsyncDeliveryFailureDispatcher<TKey, TValue> : IAsyncDispo
             report.Partition,
             report.Message.Key,
             report.Message.Value,
-            report.Error);
+            overrideError ?? report.Error);
 
         if (!_channel.Writer.TryWrite(failure))
         {
@@ -56,6 +56,27 @@ internal sealed class AsyncDeliveryFailureDispatcher<TKey, TValue> : IAsyncDispo
                 "Producer delivery-failure sink queue is full; callback dropped for {Topic}/{Partition}",
                 report.Topic,
                 report.Partition.Value);
+        }
+    }
+
+    public void ReportLocalFailure(string topic, TKey? key, TValue? value, Error error)
+    {
+        if (_channel is null)
+            return;
+
+        var failure = new ProducerDeliveryFailure<TKey, TValue>(
+            topic,
+            Partition.Any,
+            key,
+            value,
+            error);
+
+        if (!_channel.Writer.TryWrite(failure))
+        {
+            _logger.LogError(
+                KafkaLogEvents.ProducerDeliveryFailed,
+                "Producer delivery-failure sink queue is full; local failure notification dropped for {Topic}",
+                topic);
         }
     }
 

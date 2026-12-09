@@ -43,7 +43,7 @@ public sealed class KafkaHighThroughputBuilder
     /// <summary>Adds shared hosted-consumer infrastructure.</summary>
     public KafkaHighThroughputBuilder AddConsumerWorkers(
         string sectionName = KafkaHighThroughput.Hosting.Configuration.KafkaConsumerWorkersOptions.SectionName,
-        KafkaWorkerExceptionBehavior exceptionBehavior = KafkaWorkerExceptionBehavior.LogOnly)
+        KafkaWorkerExceptionBehavior exceptionBehavior = KafkaWorkerExceptionBehavior.StopHost)
     {
         Services.AddKafkaConsumerWorkers(Configuration, sectionName, exceptionBehavior);
         return this;

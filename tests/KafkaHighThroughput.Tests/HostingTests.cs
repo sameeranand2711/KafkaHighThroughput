@@ -6,11 +6,42 @@ using KafkaHighThroughput.Hosting.Internal;
 using KafkaHighThroughput.Producer.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using KafkaHighThroughput.Hosting.Health;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KafkaHighThroughput.Tests;
 
 public sealed class HostingTests
 {
+    [Fact]
+    public async Task Consumer_workers_default_to_stopping_the_host_on_unhandled_failure()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddKafkaConsumerWorkers(new ConfigurationBuilder().Build());
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.Equal(
+            KafkaWorkerExceptionBehavior.StopHost,
+            provider.GetRequiredService<KafkaWorkerFailureOptions>().Behavior);
+    }
+
+    [Fact]
+    public void Continue_after_dead_letter_requires_an_explicit_handler()
+    {
+        var options = OptionsTests.ValidConsumer();
+        options.PoisonMessageBehavior = "ContinueAfterDeadLetter";
+        var configuration = KafkaConsumerOptionsMapper.ToSettings(options);
+        var factory = new KafkaConsumerWorkerFactory(
+            NullLoggerFactory.Instance,
+            Array.Empty<IConsumerLagRegistrationSink>());
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            factory.Create<string, string>(configuration, "orders"));
+
+        Assert.Contains("no IDeadLetterHandler", error.Message);
+    }
+
     [Fact]
     public async Task LogOnly_completes_failed_worker_without_propagating_to_host()
     {
@@ -41,7 +72,7 @@ public sealed class HostingTests
     }
 
     [Fact]
-    public async Task Producer_database_provider_uses_and_disposes_a_scope_per_lookup()
+    public async Task Producer_database_provider_async_disposes_each_lookup_scope()
     {
         TrackingProducerRepository.Reset();
         var services = new ServiceCollection();
@@ -98,7 +129,7 @@ public sealed class HostingTests
         }
     }
 
-    private sealed class TrackingProducerRepository : IKafkaProducerConfigRepository, IDisposable
+    private sealed class TrackingProducerRepository : IKafkaProducerConfigRepository, IAsyncDisposable
     {
         private static int _created;
         private static int _disposed;
@@ -122,6 +153,10 @@ public sealed class HostingTests
                 BootstrapServers = "localhost:9092",
             });
 
-        public void Dispose() => Interlocked.Increment(ref _disposed);
+        public ValueTask DisposeAsync()
+        {
+            Interlocked.Increment(ref _disposed);
+            return ValueTask.CompletedTask;
+        }
     }
 }

@@ -25,8 +25,9 @@ public static class KafkaConsumerWorkerServiceCollectionExtensions
     /// worker infrastructure. Call once before registering topic consumers.
     /// </summary>
     /// <param name="onUnhandledWorkerException">
-    /// Controls unhandled worker failures. `StopHost` explicitly changes the host-wide
-    /// background-service exception behavior; `LogOnly` stops only the failed worker.
+    /// Controls unhandled worker failures. `StopHost` is the safe default and changes the
+    /// host-wide background-service exception behavior; `LogOnly` stops only the failed worker,
+    /// which readiness then reports as unhealthy.
     /// </param>
     /// <param name="services">The service collection.</param>
     /// <param name="configuration">The application configuration.</param>
@@ -35,7 +36,7 @@ public static class KafkaConsumerWorkerServiceCollectionExtensions
         this IServiceCollection services,
         IConfiguration configuration,
         string configSectionName = KafkaConsumerWorkersOptions.SectionName,
-        KafkaWorkerExceptionBehavior onUnhandledWorkerException = KafkaWorkerExceptionBehavior.LogOnly)
+        KafkaWorkerExceptionBehavior onUnhandledWorkerException = KafkaWorkerExceptionBehavior.StopHost)
     {
         services.AddOptions<KafkaConsumerWorkersOptions>()
             .Bind(configuration.GetSection(configSectionName))
@@ -52,7 +53,7 @@ public static class KafkaConsumerWorkerServiceCollectionExtensions
         services.AddSingleton<IKafkaConsumerConfigProvider>(sp =>
             sp.GetRequiredService<AppSettingsKafkaConsumerConfigProvider>());
 
-        // Host-wide failure behavior changes only through explicit opt-in.
+        // The safe default stops the host; explicit LogOnly leaves the worker unhealthy.
         if (onUnhandledWorkerException == KafkaWorkerExceptionBehavior.StopHost)
         {
             services.Configure<HostOptions>(options =>
@@ -153,6 +154,14 @@ public static class KafkaConsumerWorkerServiceCollectionExtensions
         PoisonMessageBehavior poisonMessageBehavior = PoisonMessageBehavior.StopConsumer,
         TimeSpan? handlerTimeout = null)
     {
+        if (poisonMessageBehavior == PoisonMessageBehavior.ContinueAfterDeadLetter &&
+            deadLetterHandler is null)
+        {
+            throw new ArgumentException(
+                "ContinueAfterDeadLetter requires an explicitly registered dead-letter handler.",
+                nameof(deadLetterHandler));
+        }
+
         services.AddSingleton(settings);
         services.TryAddSingleton<KafkaHealthRegistry>();
 

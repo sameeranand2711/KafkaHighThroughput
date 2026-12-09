@@ -21,13 +21,18 @@ internal sealed class KafkaBatchConsumerHost<TKey, TValue> : IKafkaBatchConsumer
     private readonly IConsumerMetrics _metrics;
     private readonly IOffsetCommitter _offsetCommitter;
 
-    private readonly Channel<ConsumeResult<TKey, TValue>> _dataChannel;
+    private readonly Channel<OwnedRecord<TKey, TValue>> _dataChannel;
     private readonly IConsumerOwner<TKey, TValue> _owner;
     private readonly OffsetTracker _offsetTracker = new();
+    private readonly Dictionary<ConsumeResult<TKey, TValue>, AssignmentLease> _recordLeases =
+        new(ReferenceEqualityComparer.Instance);
 
     private readonly ILogger<KafkaBatchConsumerHost<TKey, TValue>> _logger;
     private readonly KafkaConsumerSettings _settings;
     private readonly IDisposable? _lagMonitorRegistration;
+    private Task _processingCompletion = Task.CompletedTask;
+
+    internal Task ProcessingCompletion => Volatile.Read(ref _processingCompletion);
     public KafkaBatchConsumerHost(
         KafkaConsumerSettings settings,
         IBatchAccumulator<TKey, TValue> accumulator,
@@ -43,12 +48,13 @@ internal sealed class KafkaBatchConsumerHost<TKey, TValue> : IKafkaBatchConsumer
         bool reportCachedLag = true)
     {
         _settings = settings;
+        healthState?.Configure(settings.ConsumerConfig, settings.Topics);
         _accumulator = accumulator;
         _processor = processor;
         _metrics = metrics;
 
         // Bounded backlog signal; the owner pauses partitions instead of blocking.
-        _dataChannel = Channel.CreateBounded<ConsumeResult<TKey, TValue>>(new BoundedChannelOptions(settings.ChannelCapacity)
+        _dataChannel = Channel.CreateBounded<OwnedRecord<TKey, TValue>>(new BoundedChannelOptions(settings.ChannelCapacity)
         {
             SingleReader = true,
             SingleWriter = true,
@@ -79,7 +85,7 @@ internal sealed class KafkaBatchConsumerHost<TKey, TValue> : IKafkaBatchConsumer
         IBatchProcessor<TKey, TValue> processor,
         IConsumerMetrics metrics,
         ILoggerFactory loggerFactory,
-        Func<ChannelWriter<ConsumeResult<TKey, TValue>>, IConsumerOwner<TKey, TValue>> ownerFactory,
+        Func<ChannelWriter<OwnedRecord<TKey, TValue>>, IConsumerOwner<TKey, TValue>> ownerFactory,
         IOffsetCommitter offsetCommitter)
     {
         _settings = settings;
@@ -105,6 +111,7 @@ internal sealed class KafkaBatchConsumerHost<TKey, TValue> : IKafkaBatchConsumer
         var shutdownDeadline = new ShutdownDeadline(_settings.ShutdownDrainTimeout);
 
         var batchTask = RunBatchLoopAsync(messageHandler, batchCts.Token);
+        Volatile.Write(ref _processingCompletion, batchTask);
         var ownerTask = Task.Factory.StartNew(
                 () => _owner.RunAsync(ownerCts.Token, batchTask, shutdownDeadline),
                 CancellationToken.None,
@@ -186,8 +193,8 @@ internal sealed class KafkaBatchConsumerHost<TKey, TValue> : IKafkaBatchConsumer
         batchFailure?.Throw();
     }
 
-    private static Channel<ConsumeResult<TKey, TValue>> CreateDataChannel(int capacity) =>
-        Channel.CreateBounded<ConsumeResult<TKey, TValue>>(new BoundedChannelOptions(capacity)
+    private static Channel<OwnedRecord<TKey, TValue>> CreateDataChannel(int capacity) =>
+        Channel.CreateBounded<OwnedRecord<TKey, TValue>>(new BoundedChannelOptions(capacity)
         {
             SingleReader = true,
             SingleWriter = true,
@@ -233,9 +240,11 @@ internal sealed class KafkaBatchConsumerHost<TKey, TValue> : IKafkaBatchConsumer
                     // Timer won; reuse the same pending read on the next iteration.
                 }
 
-                while (reader.TryRead(out var message))
+                while (reader.TryRead(out var ownedRecord))
                 {
                     _metrics.RecordQueueDepth(reader.CanCount ? reader.Count : 0);
+                    var message = ownedRecord.Message;
+                    _recordLeases.Add(message, ownedRecord.Lease);
                     _accumulator.Add(message);
 
                     if (_accumulator.ShouldFlush())
@@ -275,18 +284,36 @@ internal sealed class KafkaBatchConsumerHost<TKey, TValue> : IKafkaBatchConsumer
             {
                 Partition = message.TopicPartition,
                 Offset = message.Offset,
+                Lease = _recordLeases[message],
             };
 
             // The batch commit remains authoritative if this advisory write is full.
             _owner.TryAcknowledge(command);
         }
 
-        await _processor.ProcessAsync(batch, messageHandler, OnAcknowledged, cancellationToken);
-        _metrics.RecordProcessingLatency(sw.Elapsed);
+        try
+        {
+            await _processor.ProcessAsync(batch, messageHandler, OnAcknowledged, cancellationToken);
+            _metrics.RecordProcessingLatency(sw.Elapsed);
 
-        _offsetTracker.Track(batch);
-        await _offsetCommitter.CommitAsync(_offsetTracker.CurrentOffsets, cancellationToken);
-        _offsetTracker.Reset();
+            _offsetTracker.Track(batch, _recordLeases);
+            if (_offsetCommitter is OwnerCommandOffsetCommitter<TKey, TValue> ownerCommitter)
+            {
+                await ownerCommitter.CommitLeasedAsync(
+                    _offsetTracker.CurrentLeasedOffsets,
+                    cancellationToken);
+            }
+            else
+            {
+                await _offsetCommitter.CommitAsync(_offsetTracker.CurrentOffsets, cancellationToken);
+            }
+        }
+        finally
+        {
+            for (var index = 0; index < batch.Count; index++)
+                _recordLeases.Remove(batch[index]);
+            _offsetTracker.Reset();
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -307,6 +334,35 @@ internal sealed class KafkaBatchConsumerHost<TKey, TValue> : IKafkaBatchConsumer
         await _owner.DisposeAsync();
 
         if (_metrics is IDisposable disposableMetrics)
-            disposableMetrics.Dispose();
+        {
+            var processing = ProcessingCompletion;
+            if (processing.IsCompleted)
+            {
+                disposableMetrics.Dispose();
+            }
+            else
+            {
+                _ = DisposeMetricsAfterProcessingAsync(processing, disposableMetrics);
+            }
+        }
+    }
+
+    private static async Task DisposeMetricsAfterProcessingAsync(
+        Task processing,
+        IDisposable metrics)
+    {
+        try
+        {
+            await processing.ConfigureAwait(false);
+        }
+        catch
+        {
+            // RunAsync installs an exception-observing continuation for a batch task
+            // that exceeds the bounded shutdown window.
+        }
+        finally
+        {
+            metrics.Dispose();
+        }
     }
 }
