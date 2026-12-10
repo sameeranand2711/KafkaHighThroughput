@@ -85,15 +85,12 @@ var app = builder.Build();
 // apply their own authorization or environment policy around API documentation.
 app.UseSwagger();
 
-if (app.Environment.IsDevelopment())
+// Expose the UI in every environment for this runnable sample.
+app.UseSwaggerUI(c =>
 {
-    // Enable middleware to serve the Swagger UI webpage
-    app.UseSwaggerUI(c =>
-    {
-        c.SwaggerEndpoint("/swagger/v1/swagger.json", "My API V1");
-        c.RoutePrefix = "swagger";
-    });
-}
+    c.SwaggerEndpoint("/swagger/v1/swagger.json", "My API V1");
+    c.RoutePrefix = "swagger";
+});
 
 app.MapGet("/", () => Results.Ok(new
 {

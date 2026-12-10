@@ -115,7 +115,7 @@ Use `PerWorker` only when the consumer and all dependencies are safe for concurr
 }
 ```
 
-See [configuration](../docs/v1/configuration.md) for defaults and tuning guidance.
+See [configuration](docs/v1/configuration.md) for defaults and tuning guidance.
 
 ## Choose the required completion contract
 
@@ -151,19 +151,19 @@ The identity must be stable across restarts and unique among concurrently runnin
 guarantee covers committed Kafka output plus consumed offsets on the same cluster—not handler
 invocation or external effects. Downstream consumers must use `read_committed`.
 
-Read [transactional processing](../docs/v1/transactional-processing.md) before enabling this path.
+Read [transactional processing](docs/v1/transactional-processing.md) before enabling this path.
 
 ## Documentation
 
-- [Documentation index](../docs/v1/index.md)
-- [Configuration and serialization](../docs/v1/configuration.md)
-- [Delivery, retries, and shutdown](../docs/v1/delivery-semantics.md)
-- [Transactional processing](../docs/v1/transactional-processing.md)
-- [Hosting, lifetimes, and extensibility](../docs/v1/extensibility.md)
-- [Metrics and health checks](../docs/v1/observability.md)
+- [Documentation index](docs/v1/index.md)
+- [Configuration and serialization](docs/v1/configuration.md)
+- [Delivery, retries, and shutdown](docs/v1/delivery-semantics.md)
+- [Transactional processing](docs/v1/transactional-processing.md)
+- [Hosting, lifetimes, and extensibility](docs/v1/extensibility.md)
+- [Metrics and health checks](docs/v1/observability.md)
 - [Kubernetes deployment](deploy/kubernetes/README.md)
 - [Benchmarks](benchmarks/README.md)
-- [Release checklist](../docs/release-checklist.md)
+- [Release checklist](docs/release-checklist.md)
 
 ## Samples
 
