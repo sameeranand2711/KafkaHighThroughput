@@ -34,8 +34,7 @@ msbuild.wrn
 **/TestResults/
 artifacts/
 
-# Documentation and local engineering tools live outside this repository.
-/docs/
+# Local engineering tools live outside this repository.
 /eng/
 
 # Visual Studio 2015
