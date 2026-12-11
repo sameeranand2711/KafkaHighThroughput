@@ -171,11 +171,12 @@ public sealed class ObservabilityTests
     public void Every_consumer_metric_carries_the_configured_consumer_identity()
     {
         var measurements = new ConcurrentBag<(string Instrument, string? Consumer)>();
+        using var meterFactory = new IsolatedMeterFactory();
         using var listener = new MeterListener
         {
             InstrumentPublished = (instrument, meterListener) =>
             {
-                if (instrument.Meter.Name == KafkaDiagnostics.ConsumerMeterName)
+                if (ReferenceEquals(instrument.Meter, meterFactory.Meter))
                     meterListener.EnableMeasurementEvents(instrument);
             },
         };
@@ -190,7 +191,7 @@ public sealed class ObservabilityTests
         listener.SetMeasurementEventCallback<int>((instrument, _, tags, _) => Capture(instrument, tags));
         listener.SetMeasurementEventCallback<double>((instrument, _, tags, _) => Capture(instrument, tags));
         listener.Start();
-        using var metrics = new DiagnosticsConsumerMetrics(consumerName: "orders");
+        using var metrics = new DiagnosticsConsumerMetrics(meterFactory, consumerName: "orders");
 
         metrics.RecordConsumed();
         metrics.RecordProcessed();
@@ -362,5 +363,14 @@ public sealed class ObservabilityTests
             Received.TrySetResult(failure);
             return ValueTask.CompletedTask;
         }
+    }
+
+    private sealed class IsolatedMeterFactory : IMeterFactory
+    {
+        public Meter Meter { get; } = new(KafkaDiagnostics.ConsumerMeterName);
+
+        public Meter Create(MeterOptions options) => Meter;
+
+        public void Dispose() => Meter.Dispose();
     }
 }
