@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
       - name: Restore
         run: dotnet restore KafkaHighThroughput.sln -p:NuGetAudit=true -p:NuGetAuditMode=all -p:TreatWarningsAsErrors=true
       - name: Build with warnings as errors
@@ -33,7 +33,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        framework: [v8.0, v10.0]
+        framework: [v10.0]
     env:
       KAFKA_INTEGRATION_TESTS: '1'
     steps:
@@ -41,7 +41,6 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
-            8.0.x
             10.0.x
       - name: Restore
         run: dotnet restore tests/KafkaHighThroughput.IntegrationTests/KafkaHighThroughput.IntegrationTests.csproj -p:NuGetAudit=true -p:NuGetAuditMode=all -p:TreatWarningsAsErrors=true
@@ -81,9 +80,12 @@ jobs:
           $items = $tests.CreateElement('ItemGroup')
           $reference = $tests.CreateElement('PackageReference')
           $reference.SetAttribute('Include', 'KafkaHighThroughput')
-          [xml]$metadata = Get-Content -LiteralPath $library -Raw
-          $reference.SetAttribute('Version', $metadata.Project.PropertyGroup[0].Version)
           $items.AppendChild($reference) | Out-Null
+          [xml]$metadata = Get-Content -LiteralPath $library -Raw
+          $packageVersion = $tests.CreateElement('PackageVersion')
+          $packageVersion.SetAttribute('Include', 'KafkaHighThroughput')
+          $packageVersion.SetAttribute('Version', $metadata.Project.PropertyGroup[0].Version)
+          $items.AppendChild($packageVersion) | Out-Null
           $compile = $tests.CreateElement('Compile')
           $compile.SetAttribute('Include', (Join-Path $root 'tests/KafkaHighThroughput.IntegrationTests/*.cs'))
           $items.AppendChild($compile) | Out-Null

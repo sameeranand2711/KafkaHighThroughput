@@ -6,14 +6,14 @@ After building the solution, verify benchmark discovery directly from the built 
 without a restore or network access:
 
 ```powershell
-dotnet benchmarks\KafkaHighThroughput.Benchmarks\bin\Debug\net8.0\KafkaHighThroughput.Benchmarks.dll --list flat
+dotnet benchmarks\KafkaHighThroughput.Benchmarks\bin\Debug\net10.0\KafkaHighThroughput.Benchmarks.dll --list flat
 ```
 
 For a short execution smoke test (not a performance result), run one in-memory target
 with BenchmarkDotNet's `Dry` job:
 
 ```powershell
-dotnet benchmarks\KafkaHighThroughput.Benchmarks\bin\Debug\net8.0\KafkaHighThroughput.Benchmarks.dll --job Dry --filter "*ProducerApiOverheadBenchmarks*"
+dotnet benchmarks\KafkaHighThroughput.Benchmarks\bin\Debug\net10.0\KafkaHighThroughput.Benchmarks.dll --job Dry --filter "*ProducerApiOverheadBenchmarks*"
 ```
 
 ## API-overhead benchmarks
@@ -46,14 +46,14 @@ For a repeatable local smoke run against the pinned Kafka test container:
 
 ```powershell
 $env:KAFKA_BENCHMARK_USE_TESTCONTAINER='1'
-dotnet benchmarks\KafkaHighThroughput.Benchmarks\bin\Release\net8.0\KafkaHighThroughput.Benchmarks.dll --job short --filter "*KafkaProducerDispatcherBenchmarks*"
+dotnet benchmarks\KafkaHighThroughput.Benchmarks\bin\Release\net10.0\KafkaHighThroughput.Benchmarks.dll --job short --filter "*KafkaProducerDispatcherBenchmarks*"
 ```
 
 Alternatively, supply a dedicated external broker:
 
 ```powershell
 $env:KAFKA_BENCHMARK_BOOTSTRAP_SERVERS='localhost:9092'
-dotnet benchmarks\KafkaHighThroughput.Benchmarks\bin\Release\net8.0\KafkaHighThroughput.Benchmarks.dll --job short --filter "*KafkaProducerDispatcherBenchmarks*"
+dotnet benchmarks\KafkaHighThroughput.Benchmarks\bin\Release\net10.0\KafkaHighThroughput.Benchmarks.dll --job short --filter "*KafkaProducerDispatcherBenchmarks*"
 ```
 
 Do not run real-broker benchmarks in normal CI. Use a dedicated broker, record broker
@@ -70,5 +70,5 @@ with the weaker enqueue-only acknowledgement.
 
 ```powershell
 $env:KAFKA_BENCHMARK_USE_TESTCONTAINER='1'
-dotnet benchmarks\KafkaHighThroughput.Benchmarks\bin\Release\net8.0\KafkaHighThroughput.Benchmarks.dll --job short --filter "*KafkaTransactionalBatchBenchmarks*"
+dotnet benchmarks\KafkaHighThroughput.Benchmarks\bin\Release\net10.0\KafkaHighThroughput.Benchmarks.dll --job short --filter "*KafkaTransactionalBatchBenchmarks*"
 ```

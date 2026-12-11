@@ -32,12 +32,12 @@ Docker-backed tests as a successful release validation.
 
 - [ ] Pack the library from the validated Release build and inspect both `.nupkg`
   and `.snupkg` contents.
-- [ ] Confirm the `kafka-integration` CI jobs test the exact package in a fresh dependency
-  cache on .NET 8 and .NET 10, including the real-Kafka suite.
+- [ ] Confirm the `kafka-integration` CI job tests the exact package in a fresh dependency
+  cache on .NET 10, including the real-Kafka suite.
 
   The CI jobs link the integration tests into a separate project with a package reference,
   without a source-project reference. Record its package hash and TRX results. Use a supported,
-  current patched runtime in production; `net8.0` package targeting does not extend .NET 8 support.
+  current patched runtime in production.
 - [ ] Confirm the package contains the README and MIT license and has accurate
   repository/project URLs, description, tags, version, and dependency versions.
 - [ ] Verify no unintended breaking public API changes or new production
