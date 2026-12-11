@@ -1,6 +1,6 @@
 # KafkaHighThroughput
 
-A .NET 8 library for high-throughput Kafka producers and consumers built on
+A .NET 10 library for high-throughput Kafka producers and consumers built on
 [Confluent.Kafka](https://github.com/confluentinc/confluent-kafka-dotnet).
 
 The default path provides bounded backpressure, batching, typed hosted workers, retries,
@@ -18,9 +18,8 @@ The package is not published yet. Reference the project from your application:
 <ProjectReference Include="..\KafkaHighThroughput\KafkaHighThroughput.csproj" />
 ```
 
-The runtime package targets .NET 8 and uses Confluent.Kafka 2.15.0.
-The `net8.0` target remains compatible with .NET 10 hosts. For production, deploy on a supported,
-patched runtime; the retained target framework does not extend .NET 8 runtime support.
+The runtime package targets .NET 10 and uses Confluent.Kafka 2.15.0.
+For production, deploy on a supported, patched runtime.
 
 ## Five-minute setup
 

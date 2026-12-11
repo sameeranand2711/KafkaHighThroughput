@@ -6,7 +6,7 @@ library's typed hosted-client APIs. They communicate through `high-volume-topic`
 
 ## Prerequisites
 
-- .NET 8 SDK
+- .NET 10 SDK
 - A reachable Kafka broker
 - A topic named `high-volume-topic`
 
